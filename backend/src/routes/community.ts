@@ -1,3 +1,4 @@
+import { maskedFull, maskedRegion } from '../utils/locationPrivacy';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { pool } from '../utils/db';
@@ -134,9 +135,9 @@ communityRouter.get('/feed', authenticate, async (req: AuthenticatedRequest, res
       `SELECT
          cp.id,
          cp.body,
-         cp.region,
-         cp.lat,
-         cp.lng,
+         ${maskedRegion('cp', '$1::uuid', 'cp.region', 'region')},
+         ${maskedFull('cp', '$1::uuid', 'cp.lat', 'lat')},
+         ${maskedFull('cp', '$1::uuid', 'cp.lng', 'lng')},
          cp.reaction_count,
          cp.comment_count,
          cp.save_count,
@@ -149,8 +150,8 @@ communityRouter.get('/feed', authenticate, async (req: AuthenticatedRequest, res
          t.avatar_url,
          t.nationality,
          -- Place info
-         pc.name AS place_name,
-         pc.category AS place_category,
+         ${maskedFull('cp', '$1::uuid', 'pc.name', 'place_name')},
+         ${maskedFull('cp', '$1::uuid', 'pc.category', 'place_category')},
          -- Media
          COALESCE(
            json_agg(pm.url ORDER BY pm.sort_order) FILTER (WHERE pm.id IS NOT NULL),
@@ -215,9 +216,9 @@ communityRouter.get('/discover', optionalAuth, async (req: AuthenticatedRequest,
       `SELECT
          cp.id,
          cp.body,
-         cp.region,
-         cp.lat,
-         cp.lng,
+         ${maskedRegion('cp', '$1::uuid', 'cp.region', 'region')},
+         ${maskedFull('cp', '$1::uuid', 'cp.lat', 'lat')},
+         ${maskedFull('cp', '$1::uuid', 'cp.lng', 'lng')},
          cp.reaction_count,
          cp.comment_count,
          cp.save_count,
@@ -228,8 +229,8 @@ communityRouter.get('/discover', optionalAuth, async (req: AuthenticatedRequest,
          t.display_name,
          t.avatar_url,
          t.nationality,
-         pc.name AS place_name,
-         pc.category AS place_category,
+         ${maskedFull('cp', '$1::uuid', 'pc.name', 'place_name')},
+         ${maskedFull('cp', '$1::uuid', 'pc.category', 'place_category')},
          COALESCE(
            json_agg(pm.url ORDER BY pm.sort_order) FILTER (WHERE pm.id IS NOT NULL),
            '[]'
@@ -371,14 +372,22 @@ communityRouter.get('/posts/:id', optionalAuth, async (req: AuthenticatedRequest
 
     const result = await pool.query(
       `SELECT
-         cp.*,
+         cp.id, cp.author_type, cp.author_id, cp.body, cp.visibility,
+         cp.reaction_count, cp.comment_count, cp.is_pinned, cp.is_hidden,
+         cp.created_at, cp.updated_at, cp.save_count, cp.is_deleted,
+         cp.operator_id, cp.moderation_status,
+         ${maskedFull('cp', '$2::uuid', 'cp.place_id', 'place_id')},
+         ${maskedRegion('cp', '$2::uuid', 'cp.region', 'region')},
+         ${maskedRegion('cp', '$2::uuid', 'cp.country', 'country')},
+         ${maskedFull('cp', '$2::uuid', 'cp.lat', 'lat')},
+         ${maskedFull('cp', '$2::uuid', 'cp.lng', 'lng')},
          u.id AS author_user_id,
          t.display_name,
          t.avatar_url,
          t.nationality,
-         pc.name AS place_name,
-         pc.address AS place_address,
-         pc.category AS place_category,
+         ${maskedFull('cp', '$2::uuid', 'pc.name', 'place_name')},
+         ${maskedFull('cp', '$2::uuid', 'pc.address', 'place_address')},
+         ${maskedFull('cp', '$2::uuid', 'pc.category', 'place_category')},
          COALESCE(
            json_agg(pm.url ORDER BY pm.sort_order) FILTER (WHERE pm.id IS NOT NULL),
            '[]'
@@ -787,7 +796,7 @@ communityRouter.get('/posts', authenticate, async (req: AuthenticatedRequest, re
 
     const result = await pool.query(
       `SELECT
-         cp.id, cp.body, cp.region, cp.reaction_count,
+         cp.id, cp.body, ${maskedRegion('cp', '$2::uuid', 'cp.region', 'region')}, cp.reaction_count,
          cp.comment_count, cp.created_at, cp.moderation_status,
          COALESCE(
            json_agg(pm.url ORDER BY pm.sort_order) FILTER (WHERE pm.id IS NOT NULL),
