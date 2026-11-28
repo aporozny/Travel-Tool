@@ -477,6 +477,8 @@ interface GeocodedPoint {
 function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: () => void }) {
   const [body, setBody] = useState('');
   const [region, setRegion] = useState('');
+  // How much of the location other members see. Delayed unless the member picks otherwise.
+  const [locationPrecision, setLocationPrecision] = useState<'delayed' | 'city' | 'exact'>('delayed');
   const [submitting, setSubmitting] = useState(false);
   const [images, setImages] = useState<string[]>([]);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -571,8 +573,13 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
     setGeocodeError(null);
   };
 
+  // A brand new place is searchable by every member at once, so it needs an exact post for now.
+  const addingNewPlace = !selectedPlace && !!newPlaceName.trim() && !!geocodedPoint;
+  const newPlaceNeedsExact = addingNewPlace && locationPrecision !== 'exact';
+
   const handleSubmit = async () => {
     if (!body.trim() && images.length === 0) return;
+    if (newPlaceNeedsExact) return;
     setSubmitting(true);
     try {
       const payload: any = {
@@ -580,6 +587,7 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
         region: region || undefined,
         mediaUrls: images,
         visibility: 'public',
+        locationPrecision,
       };
       if (selectedPlace) {
         payload.placeId = selectedPlace.id;
@@ -735,6 +743,16 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
           )}
         </div>
 
+        <div style={styles.locationHint}>
+          {newPlaceNeedsExact
+            ? 'To add a new place, choose "Exact place now".'
+            : locationPrecision === 'delayed'
+              ? 'Other members see your place and region later, not while you are there. You always see them.'
+              : locationPrecision === 'city'
+                ? 'Other members see only your region. The place is never shown.'
+                : 'Other members see your place and region straight away.'}
+        </div>
+
         <div style={styles.composeFooter}>
           <div style={styles.composeActions}>
             {/* Photo upload */}
@@ -765,15 +783,27 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
                 <option key={r} value={r}>{r}</option>
               ))}
             </select>
+
+            {/* Location privacy: who sees where you were, and when */}
+            <select
+              style={styles.regionSelect}
+              value={locationPrecision}
+              onChange={e => setLocationPrecision(e.target.value as 'delayed' | 'city' | 'exact')}
+              aria-label="Who sees your location"
+            >
+              <option value="delayed">Location shown later</option>
+              <option value="city">Region only</option>
+              <option value="exact">Exact place now</option>
+            </select>
           </div>
 
           <button
             style={{
               ...styles.postBtn,
-              opacity: (!body.trim() && images.length === 0) || submitting ? 0.5 : 1,
+              opacity: (!body.trim() && images.length === 0) || submitting || newPlaceNeedsExact ? 0.5 : 1,
             }}
             onClick={handleSubmit}
-            disabled={(!body.trim() && images.length === 0) || submitting}
+            disabled={(!body.trim() && images.length === 0) || submitting || newPlaceNeedsExact}
           >
             {submitting ? '...' : 'Post'}
           </button>
@@ -1128,6 +1158,7 @@ const styles: Record<string, React.CSSProperties> = {
     padding: '12px 24px 20px', borderTop: `1px solid ${C.border}`,
   },
   composeActions: { display: 'flex', alignItems: 'center', gap: 10 },
+  locationHint: { fontSize: 12, color: C.muted, padding: '4px 24px 0' },
   iconBtn: {
     background: 'none', border: 'none', fontSize: 20,
     cursor: 'pointer', padding: 4,

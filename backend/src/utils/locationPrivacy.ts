@@ -63,3 +63,30 @@ export function publicLocationVisible(alias: string): string {
         AND ${alias}.location_visible_at <= NOW())
   )`;
 }
+
+export type LocationPrecision = 'exact' | 'city' | 'delayed';
+
+/**
+ * How long a delayed post keeps its location hidden. A setting, not a decision baked into code:
+ * LOCATION_DELAY_HOURS. 24 is a placeholder until the owner confirms the delay (decision D12).
+ * A missing, non-numeric or out-of-range value falls back to 24, the longer and safer choice.
+ */
+export const DEFAULT_LOCATION_DELAY_HOURS = 24;
+const MAX_LOCATION_DELAY_HOURS = 720;
+
+export function locationDelayHours(raw: string | undefined = process.env.LOCATION_DELAY_HOURS): number {
+	if (raw === undefined || raw.trim() === '') return DEFAULT_LOCATION_DELAY_HOURS;
+	if (!/^\d+$/.test(raw.trim())) return DEFAULT_LOCATION_DELAY_HOURS;
+	const n = parseInt(raw.trim(), 10);
+	return n <= MAX_LOCATION_DELAY_HOURS ? n : DEFAULT_LOCATION_DELAY_HOURS;
+}
+
+/** The moment a delayed post's location becomes visible, or null for exact and city posts. */
+export function locationVisibleAtFor(
+	precision: LocationPrecision,
+	now: Date = new Date(),
+	hours: number = locationDelayHours(),
+): Date | null {
+	if (precision !== 'delayed') return null;
+	return new Date(now.getTime() + hours * 3_600_000);
+}

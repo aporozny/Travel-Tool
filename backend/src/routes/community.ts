@@ -1,4 +1,4 @@
-import { maskedFull, maskedRegion } from '../utils/locationPrivacy';
+import { maskedFull, maskedRegion, locationVisibleAtFor } from '../utils/locationPrivacy';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { pool } from '../utils/db';
@@ -102,6 +102,9 @@ const createPostSchema = z.object({
   }).optional(),
   operatorId: z.string().uuid().optional(),
   visibility: z.enum(['public', 'connections', 'private']).default('public'),
+  // How much of the location other members see (migration 050). Delayed unless the member chooses
+  // otherwise, so a client that does not send this field stays private.
+  locationPrecision: z.enum(['exact', 'city', 'delayed']).default('delayed'),
   mediaUrls: z.array(z.string().regex(UPLOAD_URL_RE, 'Photos must be uploaded through Drift first')).max(5).optional(),
 });
 
@@ -290,6 +293,11 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
     // corroboration path) or creates a new source='member' one.
     let resolvedPlaceId = body.placeId ?? null;
     if (!resolvedPlaceId && body.newPlace) {
+      // Interim rule until the owner decides issue LI10: a brand new place is searchable by every
+      // member the moment it is created, which would show where a delayed or city-only post was made.
+      if (body.locationPrecision !== 'exact') {
+        return res.status(400).json({ message: 'A new place can only be added to a post with an exact location. Choose exact, or pick a place from the list.' });
+      }
       if (!body.region) {
         return res.status(400).json({ message: 'Pick a region before adding a new place -- it needs somewhere to be found later.' });
       }
@@ -316,12 +324,14 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
 
       const post = await client.query(
         `INSERT INTO community_posts
-           (author_id, author_type, body, region, lat, lng, place_id, operator_id, visibility)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING id, created_at`,
+           (author_id, author_type, body, region, lat, lng, place_id, operator_id, visibility,
+            location_precision, location_visible_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         RETURNING id, created_at, location_precision, location_visible_at`,
         [req.user!.id, authorType, body.body ?? '', body.region ?? null,
          body.lat ?? null, body.lng ?? null, resolvedPlaceId,
-         body.operatorId ?? null, body.visibility]
+         body.operatorId ?? null, body.visibility,
+         body.locationPrecision, locationVisibleAtFor(body.locationPrecision)]
       );
 
       const postId = post.rows[0].id;
@@ -350,6 +360,8 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
         postId,
         createdAt: post.rows[0].created_at,
         placeId: resolvedPlaceId,
+        locationPrecision: post.rows[0].location_precision,
+        locationVisibleAt: post.rows[0].location_visible_at,
       });
     } catch (err) {
       await client.query('ROLLBACK');
