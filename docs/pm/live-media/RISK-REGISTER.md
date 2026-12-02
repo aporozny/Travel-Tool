@@ -1,0 +1,31 @@
+# Risk Register: Drift Live Media
+
+Likelihood and Impact: H, M, L. Reviewed at every stage boundary. New High risks go to the Executive at once.
+
+| ID | Risk | Likelihood | Impact | Response | Owner | Stage | Status |
+|---|---|---|---|---|---|---|---|
+| LR1 | Live feed feels slow because moderation takes longer than the target | M | M | Measure post to visible time in 1.1 and 2.9. Show the author their own post at once. Tune the pipeline, not the fail closed rule | Claude | LM-2 | Open |
+| LR2 | A Claude or OpenAI outage leaves new posts pending, so the live feed goes quiet | M | M | Fail closed stays. Stuck pending alert (2.8) pages the reviewer. Admin queue handles backlog | Claude | LM-2 | Open |
+| LR3 | A read path leaks an exact location even when lat and lng are masked, for example through the place link, region, member places, corroboration counts, Trip Mode nearby or the live payload | M | H | Full read path audit (1.2). One shared masking rule (1.4). Automated leak test (1.7). Live payload carries ids only | Claude | LM-1 | Open |
+| LR4 | The feed queries already select lat and lng for posts. If they reach the client, exact positions may be public today | M | H | Verify in 1.2 and log in the Issue Register. Treat as a defect to fix in LM-1, not a future risk | Claude | LM-1 | Open, to verify |
+| LR5 | Member places become searchable at once (Stage 13), so a post that creates a place could reveal where someone is right now | M | H | Masking in 1.4 covers place link and region. Decide in 1.2 whether a delayed post may create a place immediately | Claude | LM-1 | Open |
+| LR6 | Live location of solo travellers is used for stalking or targeting | L | H | Delayed default. Exact is opt in per post. Block enforcement on reads already exists. Never show exact location to non connections by default | Claude | LM-1 | Open |
+| LR7 | Post coordinates stay stored for longer than the 7 day location history retention in the privacy policy | M | M | Align retention and wording in 1.6. Counsel to confirm | Andre | LM-1 | Open |
+| LR8 | One Node process holding many live connections runs out of memory or sockets | M | M | Heartbeat and idle limits. Soak test (2.9). Polling fallback. Cap connections per user | Claude | LM-2 | Open |
+| LR9 | nginx or the Cloudflare tunnel buffers or cuts the live stream | M | M | Dedicated nginx location with buffering off (2.5). Test through the tunnel. Polling fallback | Claude | LM-2 | Open |
+| LR10 | The change to the moderation path accidentally shows unchecked content | L | H | Hook only emits an event and never touches verdict logic (2.4). Separate reviewer reads the diff. Existing moderation tests must stay green. Test that no event fires for non allowed states | Claude | LM-2 | Open |
+| LR11 | A new upload dependency (multipart or tus library) brings supply chain or parsing risk | M | M | Pin versions. Review the library. Keep size and type checks server side. Avoid new dependencies where the platform already does the job | Claude | LM-2, LM-5 | Open |
+| LR12 | Posting limits are too tight for live travellers or too loose for abuse | M | L | Executive agrees numbers (2.7). Review after real use | Andre | LM-2 | Open |
+| LR13 | Public blog pages expose markup injection or unchecked content | L | H | Escape all text. Allowed and public only. 404 for every other state. Security tests (3.7) | Claude | LM-3 | Open |
+| LR14 | Terms and privacy policy still have open gaps (age, liability, governing law, DMCA agent, consent for Drift channels) | H | H | Andre's own counsel action. Not scheduled by this project. Engineering ships features dark until wording is ready for public blog and sharing | Andre | LM-3 | Open |
+| LR15 | Under 16 members or other eSafety issues around public content | M | H | Enforce minimum age 16 (3.5). No follows or messages on the blog at launch | Andre | LM-3 | Open |
+| LR16 | Visit confirmation is wrong and confirms a visit that never happened | L | M | Real ticketed or confirmed states only. Reviewer path for edge cases. Disclosed label on rewards | Claude | LM-4 | Open |
+| LR17 | Reward shape is undecided and may carry tax or consumer law issues | M | M | Built as configuration. Shape deferred by the Executive. No reward paid until decided | Andre | LM-4 | Open |
+| LR18 | Indonesian translation errors lead to a wrong review decision | M | M | Original and translation side by side. Reviewer can read the original | Claude | LM-4 | Open |
+| LR19 | Video transcoding starves the API on a shared 4 core server | M | H | Baseline 2026-11-19 shows AVX and AVX2, 32 GB RAM and 4 cores, which is better than the research assumed. Another container was using about 94 percent of a core. Worker capped at 2 CPUs and 2 GB, one job at a time. Re-benchmark in 5.1. Managed service is the fallback if the gate fails | Claude | LM-5 | Open. Likelihood lowered from H |
+| LR20 | Media fills the disk that also holds the database and its backups | H | H | Baseline 2026-11-19: 94 percent used, 24 GB free. Already past the 80 percent stop threshold and the 50 GB R2 trigger. Decision D11 needed. Caps and quotas, offsite backup (5.9) and the R2 move remain in the plan | Andre | LM-1 | Open. Likelihood raised from M |
+| LR21 | Video moderation costs more than expected | M | M | Sample frames and audio, not every frame. Track cost per video. Executive sees cost at each gate | Andre | LM-5 | Open |
+| LR22 | The live database differs from the migrations, so a migration fails or misbehaves | M | M | Check the live schema with \d before every migration. Test the migration on a restored copy. Take a dump first | Claude | All | Open |
+| LR23 | A deploy restarts the production backend and causes a short outage | H | L | Deploy in a quiet window. Health check and rollback by git revert and rebuild. Accepted, same as the Discovery Engine R4 | Claude | All | Accepted |
+| LR24 | Scope creep from the mobile app, since travellers post from phones | M | M | Mobile is out of scope until decision D5. Web works on a phone browser | Andre | All | Open |
+| LR25 | One owner approves everything, so a missed gate slows the project | M | L | Small stages. Clear gate packs. Defaults proposed so a quick yes is enough | Andre | All | Open |

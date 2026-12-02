@@ -1,5 +1,7 @@
 # Drift Traveller Blog — Implementation Plan
 
+> **Superseded in part, 3 Dec 2026.** Phases 1b, 2 and 3 of this plan (blog pages, confirmed visits and rewards, video) moved into the PRINCE2 project "Drift Live Media" in `docs/pm/live-media/`. Phase 0 and Phase 1 above stay as built. Decisions for the new project are in `docs/pm/live-media/DECISION-LOG.md`.
+
 22 Sep 2026. This builds on `docs/pm/TRAVELLER-BLOG-AND-VISITS-RECOMMENDATION.md` (the five-agent
 research pass, 20 Sep) and the decisions Andre made the same day: self-hosted video, share buttons
 first, rewards to be decided, an agent verifies visits and moderates, Andre and Claude review the
