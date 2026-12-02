@@ -20,15 +20,17 @@ jest.mock('../src/middleware/rateLimit', () => {
 });
 jest.mock('../src/services/moderation', () => ({ moderateAndPersist: jest.fn().mockResolvedValue(undefined) }));
 const mockResolvePlace = jest.fn();
+class MockLimitError extends Error {}
 jest.mock('../src/services/memberPlaces', () => ({
   resolveOrCreatePlace: (...a: unknown[]) => mockResolvePlace(...a),
-  DailyPlaceLimitError: class extends Error {},
+  DailyPlaceLimitError: MockLimitError,
+  NEW_PLACE_DAILY_LIMIT: 5,
 }));
 
 import express from 'express';
 import request from 'supertest';
 import { communityRouter } from '../src/routes/community';
-import { locationDelayHours, locationVisibleAtFor, DEFAULT_LOCATION_DELAY_HOURS } from '../src/utils/locationPrivacy';
+import { locationDelayMinutes, locationVisibleAtFor, DEFAULT_LOCATION_DELAY_MINUTES } from '../src/utils/locationPrivacy';
 
 const app = express();
 app.use(express.json());
@@ -56,7 +58,7 @@ function insertCall() {
 const NEW_PLACE = { name: 'Warung Test', lat: -8.7, lng: 115.5, category: 'food' };
 
 describe('POST /posts location precision', () => {
-  it('defaults to delayed with a reveal time about 24 hours ahead when the client sends nothing', async () => {
+  it('defaults to delayed with a reveal time 30 minutes ahead when the client sends nothing', async () => {
     const before = Date.now();
     const res = await request(app).post('/api/v1/community/posts').send({ body: 'hello' });
     expect(res.status).toBe(201);
@@ -64,8 +66,8 @@ describe('POST /posts location precision', () => {
     expect(sql).toMatch(/location_precision, location_visible_at/);
     expect(params[9]).toBe('delayed');
     const at = (params[10] as Date).getTime();
-    expect(at - before).toBeGreaterThanOrEqual(DEFAULT_LOCATION_DELAY_HOURS * 3_600_000 - 5000);
-    expect(at - before).toBeLessThanOrEqual(DEFAULT_LOCATION_DELAY_HOURS * 3_600_000 + 5000);
+    expect(at - before).toBeGreaterThanOrEqual(DEFAULT_LOCATION_DELAY_MINUTES * 60_000 - 5000);
+    expect(at - before).toBeLessThanOrEqual(DEFAULT_LOCATION_DELAY_MINUTES * 60_000 + 5000);
   });
 
   it('stores exact with no reveal time', async () => {
@@ -88,22 +90,51 @@ describe('POST /posts location precision', () => {
     expect(mockClientQuery).not.toHaveBeenCalled();
   });
 
-  it('refuses a new place on a delayed or city post and creates no place', async () => {
-    for (const locationPrecision of ['delayed', 'city', undefined]) {
-      const res = await request(app).post('/api/v1/community/posts')
-        .send({ body: 'hi', region: 'Bali', newPlace: NEW_PLACE, locationPrecision });
-      expect(res.status).toBe(400);
-      expect(res.body.message).toMatch(/exact location/);
-    }
+  it('refuses a new place on a region-only post and creates nothing', async () => {
+    const res = await request(app).post('/api/v1/community/posts')
+      .send({ body: 'hi', region: 'Bali', newPlace: NEW_PLACE, locationPrecision: 'city' });
+    expect(res.status).toBe(400);
+    expect(res.body.message).toMatch(/region only/);
     expect(mockResolvePlace).not.toHaveBeenCalled();
     expect(mockClientQuery).not.toHaveBeenCalled();
   });
 
-  it('still allows a new place on an exact post', async () => {
+  it('defers a new place on a delayed post: stored on the post, no place created yet', async () => {
+    // allowance check: nothing used today
+    mockPoolQuery.mockResolvedValue({ rows: [{ used: '0' }] });
+    const res = await request(app).post('/api/v1/community/posts')
+      .send({ body: 'hi', region: 'Bali', newPlace: NEW_PLACE, locationPrecision: 'delayed' });
+    expect(res.status).toBe(201);
+    expect(mockResolvePlace).not.toHaveBeenCalled();
+    const { sql, params } = insertCall();
+    expect(sql).toMatch(/pending_new_place/);
+    expect(params[6]).toBeNull();                       // place_id stays empty
+    expect(JSON.parse(params[11] as string)).toEqual(NEW_PLACE);
+  });
+
+  it('a new place with no precision sent is treated as delayed and deferred', async () => {
+    mockPoolQuery.mockResolvedValue({ rows: [{ used: '0' }] });
+    const res = await request(app).post('/api/v1/community/posts')
+      .send({ body: 'hi', region: 'Bali', newPlace: NEW_PLACE });
+    expect(res.status).toBe(201);
+    expect(mockResolvePlace).not.toHaveBeenCalled();
+    expect(insertCall().params[11]).not.toBeNull();
+  });
+
+  it('returns 429 at post time when the daily new-place allowance is used up', async () => {
+    mockPoolQuery.mockResolvedValue({ rows: [{ used: '5' }] });
+    const res = await request(app).post('/api/v1/community/posts')
+      .send({ body: 'hi', region: 'Bali', newPlace: NEW_PLACE, locationPrecision: 'delayed' });
+    expect(res.status).toBe(429);
+    expect(mockClientQuery).not.toHaveBeenCalled();
+  });
+
+  it('creates the place straight away on an exact post', async () => {
     const res = await request(app).post('/api/v1/community/posts')
       .send({ body: 'hi', region: 'Bali', newPlace: NEW_PLACE, locationPrecision: 'exact' });
     expect(res.status).toBe(201);
     expect(mockResolvePlace).toHaveBeenCalledTimes(1);
+    expect(insertCall().params[11]).toBeNull();
   });
 
   it('still allows an existing catalog place on a delayed post', async () => {
@@ -114,18 +145,18 @@ describe('POST /posts location precision', () => {
   });
 });
 
-describe('locationDelayHours', () => {
+describe('locationDelayMinutes', () => {
   it.each([
-    [undefined, 24], ['', 24], ['12', 12], ['0', 0], ['720', 720],
-    ['721', 24], ['-1', 24], ['1.5', 24], ['abc', 24], ['24h', 24], [' 6 ', 6],
+    [undefined, 30], ['', 30], ['45', 45], ['0', 0], ['43200', 43200],
+    ['43201', 30], ['-1', 30], ['1.5', 30], ['abc', 30], ['30m', 30], [' 10 ', 10],
   ])('%j gives %j', (raw, expected) => {
-    expect(locationDelayHours(raw as string | undefined)).toBe(expected);
+    expect(locationDelayMinutes(raw as string | undefined)).toBe(expected);
   });
 
   it('reveal time is null unless the post is delayed', () => {
     const now = new Date('2026-11-28T00:00:00Z');
-    expect(locationVisibleAtFor('exact', now, 24)).toBeNull();
-    expect(locationVisibleAtFor('city', now, 24)).toBeNull();
-    expect(locationVisibleAtFor('delayed', now, 24)?.toISOString()).toBe('2026-11-29T00:00:00.000Z');
+    expect(locationVisibleAtFor('exact', now, 30)).toBeNull();
+    expect(locationVisibleAtFor('city', now, 30)).toBeNull();
+    expect(locationVisibleAtFor('delayed', now, 30)?.toISOString()).toBe('2026-11-28T00:30:00.000Z');
   });
 });

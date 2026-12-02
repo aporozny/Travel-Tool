@@ -67,26 +67,26 @@ export function publicLocationVisible(alias: string): string {
 export type LocationPrecision = 'exact' | 'city' | 'delayed';
 
 /**
- * How long a delayed post keeps its location hidden. A setting, not a decision baked into code:
- * LOCATION_DELAY_HOURS. 24 is a placeholder until the owner confirms the delay (decision D12).
- * A missing, non-numeric or out-of-range value falls back to 24, the longer and safer choice.
+ * How long a delayed post keeps its location hidden. Decision D12: 30 minutes. It is a setting,
+ * LOCATION_DELAY_MINUTES, so it can change without a code change. A missing, non-numeric or
+ * out-of-range value falls back to 30.
  */
-export const DEFAULT_LOCATION_DELAY_HOURS = 24;
-const MAX_LOCATION_DELAY_HOURS = 720;
+export const DEFAULT_LOCATION_DELAY_MINUTES = 30;
+const MAX_LOCATION_DELAY_MINUTES = 43_200; // 30 days
 
-export function locationDelayHours(raw: string | undefined = process.env.LOCATION_DELAY_HOURS): number {
-	if (raw === undefined || raw.trim() === '') return DEFAULT_LOCATION_DELAY_HOURS;
-	if (!/^\d+$/.test(raw.trim())) return DEFAULT_LOCATION_DELAY_HOURS;
+export function locationDelayMinutes(raw: string | undefined = process.env.LOCATION_DELAY_MINUTES): number {
+	if (raw === undefined || raw.trim() === '') return DEFAULT_LOCATION_DELAY_MINUTES;
+	if (!/^\d+$/.test(raw.trim())) return DEFAULT_LOCATION_DELAY_MINUTES;
 	const n = parseInt(raw.trim(), 10);
-	return n <= MAX_LOCATION_DELAY_HOURS ? n : DEFAULT_LOCATION_DELAY_HOURS;
+	return n <= MAX_LOCATION_DELAY_MINUTES ? n : DEFAULT_LOCATION_DELAY_MINUTES;
 }
 
 /** The moment a delayed post's location becomes visible, or null for exact and city posts. */
 export function locationVisibleAtFor(
 	precision: LocationPrecision,
 	now: Date = new Date(),
-	hours: number = locationDelayHours(),
+	minutes: number = locationDelayMinutes(),
 ): Date | null {
 	if (precision !== 'delayed') return null;
-	return new Date(now.getTime() + hours * 3_600_000);
+	return new Date(now.getTime() + minutes * 60_000);
 }

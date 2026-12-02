@@ -36,6 +36,13 @@ END $$;
 
 ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS location_visible_at TIMESTAMPTZ;
 
+-- A brand new place tagged on a delayed post is NOT created at post time, because a new place is
+-- searchable by every member at once and would show where the post was made. The details wait here
+-- and services/pendingPlaces.ts creates the place once the delay has passed and the post is allowed.
+ALTER TABLE community_posts ADD COLUMN IF NOT EXISTS pending_new_place JSONB;
+CREATE INDEX IF NOT EXISTS idx_community_posts_pending_place
+  ON community_posts (location_visible_at) WHERE pending_new_place IS NOT NULL;
+
 ALTER TABLE community_posts DROP CONSTRAINT IF EXISTS community_posts_location_precision_check;
 ALTER TABLE community_posts ADD CONSTRAINT community_posts_location_precision_check
   CHECK (location_precision IN ('exact', 'city', 'delayed'));

@@ -573,13 +573,14 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
     setGeocodeError(null);
   };
 
-  // A brand new place is searchable by every member at once, so it needs an exact post for now.
+  // A brand new place is searchable by every member at once. On a delayed post the server adds it
+  // after the delay. On a region-only post the place is never shown, so it cannot add one.
   const addingNewPlace = !selectedPlace && !!newPlaceName.trim() && !!geocodedPoint;
-  const newPlaceNeedsExact = addingNewPlace && locationPrecision !== 'exact';
+  const newPlaceBlocked = addingNewPlace && locationPrecision === 'city';
 
   const handleSubmit = async () => {
     if (!body.trim() && images.length === 0) return;
-    if (newPlaceNeedsExact) return;
+    if (newPlaceBlocked) return;
     setSubmitting(true);
     try {
       const payload: any = {
@@ -744,10 +745,12 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
         </div>
 
         <div style={styles.locationHint}>
-          {newPlaceNeedsExact
-            ? 'To add a new place, choose "Exact place now".'
+          {newPlaceBlocked
+            ? 'To add a new place, choose "Location shown later" or "Exact place now".'
             : locationPrecision === 'delayed'
-              ? 'Other members see your place and region later, not while you are there. You always see them.'
+              ? (addingNewPlace
+                  ? 'Your new place is added later too, so you will not see it on the post straight away.'
+                  : 'Other members see your place and region later, not while you are there. You always see them.')
               : locationPrecision === 'city'
                 ? 'Other members see only your region. The place is never shown.'
                 : 'Other members see your place and region straight away.'}
@@ -800,10 +803,10 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
           <button
             style={{
               ...styles.postBtn,
-              opacity: (!body.trim() && images.length === 0) || submitting || newPlaceNeedsExact ? 0.5 : 1,
+              opacity: (!body.trim() && images.length === 0) || submitting || newPlaceBlocked ? 0.5 : 1,
             }}
             onClick={handleSubmit}
-            disabled={(!body.trim() && images.length === 0) || submitting || newPlaceNeedsExact}
+            disabled={(!body.trim() && images.length === 0) || submitting || newPlaceBlocked}
           >
             {submitting ? '...' : 'Post'}
           </button>

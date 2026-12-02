@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { pool } from '../utils/db';
 import { authenticate, optionalAuth, AuthenticatedRequest } from '../middleware/authenticate';
 import { resolveOrCreatePlace, DailyPlaceLimitError } from '../services/memberPlaces';
+import { assertNewPlaceAllowance } from '../services/pendingPlaces';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -292,24 +293,36 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
     // inserted -- either matches an existing places_cache row (the
     // corroboration path) or creates a new source='member' one.
     let resolvedPlaceId = body.placeId ?? null;
+    let pendingNewPlace: Record<string, unknown> | null = null;
     if (!resolvedPlaceId && body.newPlace) {
-      // Interim rule until the owner decides issue LI10: a brand new place is searchable by every
-      // member the moment it is created, which would show where a delayed or city-only post was made.
-      if (body.locationPrecision !== 'exact') {
-        return res.status(400).json({ message: 'A new place can only be added to a post with an exact location. Choose exact, or pick a place from the list.' });
+      // Decision LI10: a new place is searchable at once, so it is never created while the post's
+      // location is hidden. A region-only post never shows its place, so it cannot add one. A delayed
+      // post stores the details and services/pendingPlaces.ts creates the place after the delay.
+      if (body.locationPrecision === 'city') {
+        return res.status(400).json({ message: 'A new place cannot be added to a post that shows the region only. Choose "Location shown later" or "Exact place now".' });
       }
       if (!body.region) {
         return res.status(400).json({ message: 'Pick a region before adding a new place -- it needs somewhere to be found later.' });
       }
       try {
-        resolvedPlaceId = await resolveOrCreatePlace({
-          name: body.newPlace.name,
-          lat: body.newPlace.lat,
-          lng: body.newPlace.lng,
-          region: body.region || '',
-          category: body.newPlace.category,
-          submittedBy: req.user!.id,
-        });
+        if (body.locationPrecision === 'delayed') {
+          await assertNewPlaceAllowance(req.user!.id);
+          pendingNewPlace = {
+            name: body.newPlace.name,
+            lat: body.newPlace.lat,
+            lng: body.newPlace.lng,
+            category: body.newPlace.category,
+          };
+        } else {
+          resolvedPlaceId = await resolveOrCreatePlace({
+            name: body.newPlace.name,
+            lat: body.newPlace.lat,
+            lng: body.newPlace.lng,
+            region: body.region || '',
+            category: body.newPlace.category,
+            submittedBy: req.user!.id,
+          });
+        }
       } catch (err) {
         if (err instanceof DailyPlaceLimitError) {
           return res.status(429).json({ message: err.message });
@@ -325,13 +338,14 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
       const post = await client.query(
         `INSERT INTO community_posts
            (author_id, author_type, body, region, lat, lng, place_id, operator_id, visibility,
-            location_precision, location_visible_at)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+            location_precision, location_visible_at, pending_new_place)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
          RETURNING id, created_at, location_precision, location_visible_at`,
         [req.user!.id, authorType, body.body ?? '', body.region ?? null,
          body.lat ?? null, body.lng ?? null, resolvedPlaceId,
          body.operatorId ?? null, body.visibility,
-         body.locationPrecision, locationVisibleAtFor(body.locationPrecision)]
+         body.locationPrecision, locationVisibleAtFor(body.locationPrecision),
+         pendingNewPlace ? JSON.stringify(pendingNewPlace) : null]
       );
 
       const postId = post.rows[0].id;
