@@ -1,7 +1,7 @@
 import { pool } from "../utils/db";
 import { sameVenue } from "./dedup";
 
-const NEW_PLACE_DAILY_LIMIT = 5;
+export const NEW_PLACE_DAILY_LIMIT = 5;
 // places_cache's usual expires_at is a decaying-cache signal for API-fetched
 // rows (30-365 days). A member-submitted row isn't a cache of anything --
 // it's a real place someone actually visited -- so it gets a long horizon

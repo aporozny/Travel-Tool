@@ -39,6 +39,7 @@ import { startPaymentReconciler } from './services/flightPayments';
 import { startTripgicOrderSync } from './services/tripgicOrderSync';
 import { startPlacesHealthCheck } from './services/placesHealth';
 import { startLocationRetention } from './services/locationRetention';
+import { startPendingPlaces } from './services/pendingPlaces';
 import { voiceAgentRouter } from './routes/voiceAgent';
 import { errorHandler } from './middleware/errorHandler';
 import { notFound } from './middleware/notFound';
@@ -122,5 +123,6 @@ if (require.main === module) {
     startTripgicOrderSync();
     startPlacesHealthCheck();
     startLocationRetention();
+    startPendingPlaces();
   });
 }

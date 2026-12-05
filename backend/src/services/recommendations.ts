@@ -1,3 +1,4 @@
+import { publicLocationVisible } from '../utils/locationPrivacy';
 import { pool } from "../utils/db";
 import { redis } from "../utils/redis";
 
@@ -594,7 +595,8 @@ export async function getRecommendations(
            pc.is_claimed, false AS is_verified,
            pc.rating, pc.review_count,
            (SELECT COUNT(DISTINCT cp2.author_id) FROM community_posts cp2
-            WHERE cp2.place_id = pc.id AND cp2.is_deleted = false) AS post_author_count
+            WHERE cp2.place_id = pc.id AND cp2.is_deleted = false
+              AND ${publicLocationVisible('cp2')}) AS post_author_count
     FROM places_cache pc
     WHERE pc.expires_at > NOW()
   AND pc.source IN ('google_places_v2', 'google', 'foursquare', 'viator', 'member')

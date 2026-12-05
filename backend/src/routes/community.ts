@@ -1,8 +1,10 @@
+import { maskedFull, maskedRegion, locationVisibleAtFor } from '../utils/locationPrivacy';
 import { Router, Request, Response } from 'express';
 import { z } from 'zod';
 import { pool } from '../utils/db';
 import { authenticate, optionalAuth, AuthenticatedRequest } from '../middleware/authenticate';
 import { resolveOrCreatePlace, DailyPlaceLimitError } from '../services/memberPlaces';
+import { assertNewPlaceAllowance } from '../services/pendingPlaces';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as crypto from 'crypto';
@@ -101,6 +103,9 @@ const createPostSchema = z.object({
   }).optional(),
   operatorId: z.string().uuid().optional(),
   visibility: z.enum(['public', 'connections', 'private']).default('public'),
+  // How much of the location other members see (migration 050). Delayed unless the member chooses
+  // otherwise, so a client that does not send this field stays private.
+  locationPrecision: z.enum(['exact', 'city', 'delayed']).default('delayed'),
   mediaUrls: z.array(z.string().regex(UPLOAD_URL_RE, 'Photos must be uploaded through Drift first')).max(5).optional(),
 });
 
@@ -134,9 +139,9 @@ communityRouter.get('/feed', authenticate, async (req: AuthenticatedRequest, res
       `SELECT
          cp.id,
          cp.body,
-         cp.region,
-         cp.lat,
-         cp.lng,
+         ${maskedRegion('cp', '$1::uuid', 'cp.region', 'region')},
+         ${maskedFull('cp', '$1::uuid', 'cp.lat', 'lat')},
+         ${maskedFull('cp', '$1::uuid', 'cp.lng', 'lng')},
          cp.reaction_count,
          cp.comment_count,
          cp.save_count,
@@ -149,8 +154,8 @@ communityRouter.get('/feed', authenticate, async (req: AuthenticatedRequest, res
          t.avatar_url,
          t.nationality,
          -- Place info
-         pc.name AS place_name,
-         pc.category AS place_category,
+         ${maskedFull('cp', '$1::uuid', 'pc.name', 'place_name')},
+         ${maskedFull('cp', '$1::uuid', 'pc.category', 'place_category')},
          -- Media
          COALESCE(
            json_agg(pm.url ORDER BY pm.sort_order) FILTER (WHERE pm.id IS NOT NULL),
@@ -215,9 +220,9 @@ communityRouter.get('/discover', optionalAuth, async (req: AuthenticatedRequest,
       `SELECT
          cp.id,
          cp.body,
-         cp.region,
-         cp.lat,
-         cp.lng,
+         ${maskedRegion('cp', '$1::uuid', 'cp.region', 'region')},
+         ${maskedFull('cp', '$1::uuid', 'cp.lat', 'lat')},
+         ${maskedFull('cp', '$1::uuid', 'cp.lng', 'lng')},
          cp.reaction_count,
          cp.comment_count,
          cp.save_count,
@@ -228,8 +233,8 @@ communityRouter.get('/discover', optionalAuth, async (req: AuthenticatedRequest,
          t.display_name,
          t.avatar_url,
          t.nationality,
-         pc.name AS place_name,
-         pc.category AS place_category,
+         ${maskedFull('cp', '$1::uuid', 'pc.name', 'place_name')},
+         ${maskedFull('cp', '$1::uuid', 'pc.category', 'place_category')},
          COALESCE(
            json_agg(pm.url ORDER BY pm.sort_order) FILTER (WHERE pm.id IS NOT NULL),
            '[]'
@@ -288,19 +293,36 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
     // inserted -- either matches an existing places_cache row (the
     // corroboration path) or creates a new source='member' one.
     let resolvedPlaceId = body.placeId ?? null;
+    let pendingNewPlace: Record<string, unknown> | null = null;
     if (!resolvedPlaceId && body.newPlace) {
+      // Decision LI10: a new place is searchable at once, so it is never created while the post's
+      // location is hidden. A region-only post never shows its place, so it cannot add one. A delayed
+      // post stores the details and services/pendingPlaces.ts creates the place after the delay.
+      if (body.locationPrecision === 'city') {
+        return res.status(400).json({ message: 'A new place cannot be added to a post that shows the region only. Choose "Location shown later" or "Exact place now".' });
+      }
       if (!body.region) {
         return res.status(400).json({ message: 'Pick a region before adding a new place -- it needs somewhere to be found later.' });
       }
       try {
-        resolvedPlaceId = await resolveOrCreatePlace({
-          name: body.newPlace.name,
-          lat: body.newPlace.lat,
-          lng: body.newPlace.lng,
-          region: body.region || '',
-          category: body.newPlace.category,
-          submittedBy: req.user!.id,
-        });
+        if (body.locationPrecision === 'delayed') {
+          await assertNewPlaceAllowance(req.user!.id);
+          pendingNewPlace = {
+            name: body.newPlace.name,
+            lat: body.newPlace.lat,
+            lng: body.newPlace.lng,
+            category: body.newPlace.category,
+          };
+        } else {
+          resolvedPlaceId = await resolveOrCreatePlace({
+            name: body.newPlace.name,
+            lat: body.newPlace.lat,
+            lng: body.newPlace.lng,
+            region: body.region || '',
+            category: body.newPlace.category,
+            submittedBy: req.user!.id,
+          });
+        }
       } catch (err) {
         if (err instanceof DailyPlaceLimitError) {
           return res.status(429).json({ message: err.message });
@@ -315,12 +337,15 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
 
       const post = await client.query(
         `INSERT INTO community_posts
-           (author_id, author_type, body, region, lat, lng, place_id, operator_id, visibility)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
-         RETURNING id, created_at`,
+           (author_id, author_type, body, region, lat, lng, place_id, operator_id, visibility,
+            location_precision, location_visible_at, pending_new_place)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+         RETURNING id, created_at, location_precision, location_visible_at`,
         [req.user!.id, authorType, body.body ?? '', body.region ?? null,
          body.lat ?? null, body.lng ?? null, resolvedPlaceId,
-         body.operatorId ?? null, body.visibility]
+         body.operatorId ?? null, body.visibility,
+         body.locationPrecision, locationVisibleAtFor(body.locationPrecision),
+         pendingNewPlace ? JSON.stringify(pendingNewPlace) : null]
       );
 
       const postId = post.rows[0].id;
@@ -349,6 +374,8 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
         postId,
         createdAt: post.rows[0].created_at,
         placeId: resolvedPlaceId,
+        locationPrecision: post.rows[0].location_precision,
+        locationVisibleAt: post.rows[0].location_visible_at,
       });
     } catch (err) {
       await client.query('ROLLBACK');
@@ -371,14 +398,22 @@ communityRouter.get('/posts/:id', optionalAuth, async (req: AuthenticatedRequest
 
     const result = await pool.query(
       `SELECT
-         cp.*,
+         cp.id, cp.author_type, cp.author_id, cp.body, cp.visibility,
+         cp.reaction_count, cp.comment_count, cp.is_pinned, cp.is_hidden,
+         cp.created_at, cp.updated_at, cp.save_count, cp.is_deleted,
+         cp.operator_id, cp.moderation_status,
+         ${maskedFull('cp', '$2::uuid', 'cp.place_id', 'place_id')},
+         ${maskedRegion('cp', '$2::uuid', 'cp.region', 'region')},
+         ${maskedRegion('cp', '$2::uuid', 'cp.country', 'country')},
+         ${maskedFull('cp', '$2::uuid', 'cp.lat', 'lat')},
+         ${maskedFull('cp', '$2::uuid', 'cp.lng', 'lng')},
          u.id AS author_user_id,
          t.display_name,
          t.avatar_url,
          t.nationality,
-         pc.name AS place_name,
-         pc.address AS place_address,
-         pc.category AS place_category,
+         ${maskedFull('cp', '$2::uuid', 'pc.name', 'place_name')},
+         ${maskedFull('cp', '$2::uuid', 'pc.address', 'place_address')},
+         ${maskedFull('cp', '$2::uuid', 'pc.category', 'place_category')},
          COALESCE(
            json_agg(pm.url ORDER BY pm.sort_order) FILTER (WHERE pm.id IS NOT NULL),
            '[]'
@@ -787,7 +822,7 @@ communityRouter.get('/posts', authenticate, async (req: AuthenticatedRequest, re
 
     const result = await pool.query(
       `SELECT
-         cp.id, cp.body, cp.region, cp.reaction_count,
+         cp.id, cp.body, ${maskedRegion('cp', '$2::uuid', 'cp.region', 'region')}, cp.reaction_count,
          cp.comment_count, cp.created_at, cp.moderation_status,
          COALESCE(
            json_agg(pm.url ORDER BY pm.sort_order) FILTER (WHERE pm.id IS NOT NULL),
