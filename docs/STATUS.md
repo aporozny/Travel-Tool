@@ -1,6 +1,6 @@
 # Drift: current status
 
-Last updated: 23 Nov 2026. This is the single source of truth. Update it whenever a decision is made or work finishes. Written from the Claude Code side plus the claude.ai ad-copy document; items marked **(unverified)** came from memory or documents not re-checked.
+Last updated: 3 Dec 2026. This is the single source of truth. Update it whenever a decision is made or work finishes. Written from the Claude Code side plus the claude.ai ad-copy document; items marked **(unverified)** came from memory or documents not re-checked.
 
 ## Launch
 
@@ -22,6 +22,24 @@ Drift is launching worldwide.
 - Old backups `web/dist.bak-4nov` and `web/dist.bak-5nov` on the VPS can be deleted.
 - CI was failing on 2 lint errors **(unverified, check)**.
 - Later: scan Safety Line call transcripts (`sos_ai_calls`) with a local script once there is real call volume. Do not send transcripts to a third-party session store (privacy).
+
+## Live media (photos and video posted as members travel)
+
+PRINCE2 project "Drift Live Media", pack in `docs/pm/live-media/`. It absorbs the unbuilt blog phases 1b, 2 and 3.
+
+### Decided (owner, 3 Dec 2026)
+- Photos and text go live first. Video comes later and is self-hosted.
+- Other members see a post once the automated moderation check allows it. The author sees it at once.
+- Location is delayed by default (30 minutes, setting `LOCATION_DELAY_MINUTES`). Exact location only if the member chooses it for that post. A new place on a delayed post is created after the delay.
+- Media is stored on the NAS share mounted on the VPS. The Postgres data never goes on it.
+- Web first, mobile later.
+
+### Built, in pull request, not deployed
+- Stage LM-1 (safe foundation): migration 050, location masking on every read path, post create with a location setting, web composer selector, deferred new-place job. Deploy steps and rollback are in `docs/pm/live-media/LM1-DEPLOY-RUNBOOK.md`. Migration 050 must go to production together with the code, never before it.
+
+### Open
+- Stage LM-2 (photo uploads) and later stages are not started.
+- Local VPS disk was 87 percent used with 50 GB free on 27 Nov 2026. Do not put media on it.
 
 ## TripGic (flights, hotels and other products)
 
