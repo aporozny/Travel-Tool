@@ -24,6 +24,7 @@ import { messagesRouter } from './routes/messages';
 import { photosRouter } from './routes/photos';
 import { communityRouter } from './routes/community';
 import { mediaRouter } from './routes/media';
+import { imageBody } from './middleware/imageBody';
 import { discoverRouter } from './routes/discover';
 import { offersRouter } from './routes/offers';
 import { profileRouter } from './routes/profile';
@@ -61,6 +62,8 @@ app.use(cors({
 // text). Parse that one route with a bigger limit first; body-parser skips a
 // request it has already parsed, so every other route keeps the small limit.
 app.use('/api/v1/community/upload', express.json({ limit: '14mb' }));
+// Photo upload as a raw file (LM-2 2.1). Own path, so the JSON limit above does not apply to it.
+app.use('/api/v1/community/upload-image', ...imageBody);
 // Duffel signs the exact raw bytes of the webhook body (see
 // services/duffelWebhooks.ts) -- same override trick as the photo upload
 // line above, so this route keeps its body unparsed ahead of the general

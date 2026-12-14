@@ -38,12 +38,14 @@ PRINCE2 project "Drift Live Media", pack in `docs/pm/live-media/`. It absorbs th
 ### Deployed
 - Stage LM-1 (safe foundation) went to production on 15 Dec 2026: migration 050, location masking on every read path, post create with a location setting, web composer selector, deferred new-place job. Checked on the live site: a delayed post shows no region, place or coordinates to an anonymous visitor, and an exact post shows its region and place at once. A delayed post's new place (Garden Villa) appeared 30 minutes later, region and place together, and the backend log showed Pending places: created 1. Steps and rollback: `docs/pm/live-media/LM1-DEPLOY-RUNBOOK.md`.
 - Lesson: `docker compose up -d --build backend` recreated the Postgres container (data was safe on its volume) and left the new backend under a temporary name. Fixed with `docker rename`. Check `docker ps` after every backend rebuild.
+- Stage LM-2 step 1 (storage on the NAS) is deployed and checked live on 15 Dec 2026: new photos land in the NAS folder drift-media, the address answers 200 with the right headers. Not checked live: the "storage unavailable" message and the 10 minute idle test (both covered by unit tests only). Two old test photos remain in /var/www/drift/uploads and now answer 404. The owner will clear test data later.
+- Stage LM-2 step 1 (storage on the NAS), design: photo storage moved behind one service (`backend/src/services/mediaStorage.ts`) with the folder set by `UPLOAD_DIR`. With `MEDIA_REQUIRE_SENTINEL=true` a marker file `.drift-media-ready` must exist in the folder, so an unmounted NAS can never fill the local disk: uploads answer 503 instead. The backend serves `/uploads/` (`backend/src/routes/media.ts`) and nginx proxies to it. Deploy steps and rollback: `docs/pm/live-media/LM2-DEPLOY-RUNBOOK.md`.
 
 ### Built, in pull request, not deployed
-- Stage LM-2 (photo uploads, step 1): photo storage moved behind one service (`backend/src/services/mediaStorage.ts`) with the folder set by `UPLOAD_DIR`. With `MEDIA_REQUIRE_SENTINEL=true` a marker file `.drift-media-ready` must exist in the folder, so an unmounted NAS can never fill the local disk: uploads answer 503 instead. The backend serves `/uploads/` (`backend/src/routes/media.ts`) and nginx proxies to it. Deploy steps and rollback: `docs/pm/live-media/LM2-DEPLOY-RUNBOOK.md`.
+- Stage LM-2 task 2.1 (faster photo upload) is built and not deployed: the web sends the raw file to POST /api/v1/community/upload-image (up to 10 MB, 120 second timeout, progress shown), the backend makes a web size (longest side 2048) and a thumbnail (longest side 400), strips metadata, and saves both on the NAS. The feed shows thumbnails in multi-photo grids. The old base64 route stays as a rollback. Deploy steps: `docs/pm/live-media/LM2-DEPLOY-RUNBOOK.md`, section 2.1.
 
 ### Open
-- Stage LM-2: the storage move is built and not deployed. Not started yet: thumbnails, live channel and video.
+- Not started yet in LM-2: idempotent post creation, live channel, moderation hook for live posts, posting limits, soak test, go-live gate. Video is later.
 - Local VPS disk was 88 percent used with 48 GB free on 15 Dec 2026. Do not put media on it.
 
 ## TripGic (flights, hotels and other products)

@@ -246,14 +246,14 @@ function PostCard({ post, onReact, onComment }: {
           {post.media && post.media.length > 0 && (
             <div style={styles.mediaGrid}>
               {post.media.slice(0, 3).map((url: string, i: number) => (
-                <img
-                  key={i}
-                  src={url}
+                <Photo
+                  key={url}
+                  url={url}
+                  preferThumb={post.media.length > 1}
                   style={{
                     ...styles.mediaImg,
                     ...(post.media.length === 1 ? styles.mediaImgFull : {}),
                   }}
-                  alt=""
                 />
               ))}
             </div>
@@ -467,6 +467,15 @@ interface PlaceSearchResult {
   region: string;
 }
 
+// A photo is stored as <uuid>.<ext> (web size) and <uuid>.thumb.<ext> (thumbnail). Photos from before
+// thumbnails existed have no thumbnail, so the image falls back to the full photo if the thumbnail is missing.
+const thumbUrlOf = (url: string) => url.replace(/\.(jpg|png|webp)$/, '.thumb.$1');
+
+function Photo({ url, preferThumb, style }: { url: string; preferThumb: boolean; style: React.CSSProperties }) {
+  const [src, setSrc] = useState(preferThumb ? thumbUrlOf(url) : url);
+  return <img src={src} style={style} alt="" onError={() => { if (src !== url) setSrc(url); }} />;
+}
+
 interface GeocodedPoint {
   latitude: number;
   longitude: number;
@@ -481,6 +490,9 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
   const [locationPrecision, setLocationPrecision] = useState<'delayed' | 'city' | 'exact'>('delayed');
   const [submitting, setSubmitting] = useState(false);
   const [images, setImages] = useState<string[]>([]);
+  // Photos still going up, and the progress of the latest one (LM-2 2.1).
+  const [uploads, setUploads] = useState(0);
+  const [uploadPct, setUploadPct] = useState<number | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
 
   // Place tagging -- pick an existing catalog place, or add one the
@@ -501,22 +513,33 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
 
   const handleImage = (e: React.ChangeEvent<HTMLInputElement>) => {
     const files = Array.from(e.target.files || []);
-    files.slice(0, 5 - images.length).forEach(file => {
-      const reader = new FileReader();
-      reader.onload = async (ev) => {
-        const base64 = (ev.target?.result as string).split(',')[1];
-        try {
-          const res = await api.post('/community/upload', {
-            data: base64,
-            mimeType: file.type,
-          });
-          setImages(prev => [...prev, res.data.url]);
-        } catch (e: any) {
-          console.error('Upload failed', e);
-          alert(e?.response?.data?.message || 'That photo could not be uploaded. Please try a JPEG or PNG.');
-        }
-      };
-      reader.readAsDataURL(file);
+    files.slice(0, 5 - images.length).forEach(async (file) => {
+      if (!['image/jpeg', 'image/png', 'image/webp'].includes(file.type)) {
+        alert('Please use a JPEG, PNG or WebP photo.');
+        return;
+      }
+      if (file.size > 10 * 1024 * 1024) {
+        alert('That photo is too large (max 10MB).');
+        return;
+      }
+      setUploads(n => n + 1);
+      setUploadPct(0);
+      try {
+        // The file itself is the request body. The default 10 second limit is too short for a phone
+        // photo on a weak connection, so this call gets two minutes.
+        const res = await api.post('/community/upload-image', file, {
+          headers: { 'Content-Type': file.type },
+          timeout: 120000,
+          onUploadProgress: (ev) => { if (ev.total) setUploadPct(Math.round((ev.loaded * 100) / ev.total)); },
+        });
+        setImages(prev => [...prev, res.data.url]);
+      } catch (err: any) {
+        console.error('Upload failed', err);
+        alert(err?.response?.data?.message || 'That photo could not be uploaded. Please try again.');
+      } finally {
+        setUploads(n => n - 1);
+        setUploadPct(null);
+      }
     });
   };
 
@@ -639,17 +662,19 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
           <div style={styles.imagePreviews}>
             {images.map((url, i) => (
               <div key={i} style={{ position: 'relative' }}>
-                <img
-                  src={url}
-                  style={styles.previewImg}
-                  alt=""
-                />
+                <Photo url={url} preferThumb style={styles.previewImg} />
                 <button
                   style={styles.removeImg}
                   onClick={() => setImages(prev => prev.filter((_, j) => j !== i))}
                 >✕</button>
               </div>
             ))}
+          </div>
+        )}
+
+        {uploads > 0 && (
+          <div style={styles.locationHint}>
+            Uploading photo{uploads > 1 ? 's' : ''}{uploadPct !== null ? ` ${uploadPct}%` : ''}...
           </div>
         )}
 
@@ -803,10 +828,10 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
           <button
             style={{
               ...styles.postBtn,
-              opacity: (!body.trim() && images.length === 0) || submitting || newPlaceBlocked ? 0.5 : 1,
+              opacity: (!body.trim() && images.length === 0) || submitting || newPlaceBlocked || uploads > 0 ? 0.5 : 1,
             }}
             onClick={handleSubmit}
-            disabled={(!body.trim() && images.length === 0) || submitting || newPlaceBlocked}
+            disabled={(!body.trim() && images.length === 0) || submitting || newPlaceBlocked || uploads > 0}
           >
             {submitting ? '...' : 'Post'}
           </button>

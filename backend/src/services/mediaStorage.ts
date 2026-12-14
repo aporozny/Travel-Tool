@@ -13,7 +13,8 @@
 import * as fs from 'fs';
 import * as path from 'path';
 
-export const MEDIA_FILE_RE = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}\.(jpg|png|webp)$/;
+// <uuid>.<ext> is the web size photo. <uuid>.thumb.<ext> is its thumbnail.
+export const MEDIA_FILE_RE = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}(\.thumb)?\.(jpg|png|webp)$/;
 
 export const MEDIA_MIME: Record<string, 'image/jpeg' | 'image/png' | 'image/webp'> = {
   jpg: 'image/jpeg',
@@ -90,5 +91,15 @@ export async function readMedia(filename: string): Promise<Buffer> {
     if ((err as NodeJS.ErrnoException).code === 'ENOENT') throw new MediaNotFoundError();
     console.error('Media read failed:', (err as NodeJS.ErrnoException).code ?? err);
     throw new MediaUnavailableError();
+  }
+}
+
+/** Best effort clean up of a file this server just wrote. Never throws. */
+export async function removeMedia(filename: string): Promise<void> {
+  if (!MEDIA_FILE_RE.test(filename)) return;
+  try {
+    await withTimeout(fs.promises.unlink(path.join(mediaRoot(), filename)));
+  } catch {
+    // A leftover file is harmless: its name was never given to any post.
   }
 }
