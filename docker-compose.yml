@@ -38,6 +38,7 @@ services:
       JWT_SECRET: ${JWT_SECRET}
       JWT_REFRESH_SECRET: ${JWT_REFRESH_SECRET}
       UPLOAD_DIR: /app/uploads
+      MEDIA_REQUIRE_SENTINEL: ${MEDIA_REQUIRE_SENTINEL:-false}
       GOOGLE_PLACES_API_KEY: ${GOOGLE_PLACES_API_KEY}
       DUFFEL_API_KEY: ${DUFFEL_API_KEY}
       DUFFEL_WEBHOOK_SECRET: ${DUFFEL_WEBHOOK_SECRET}
@@ -78,7 +79,7 @@ services:
       - redis
     volumes:
       - ./backend/src:/app/src
-      - /var/www/drift/uploads:/app/uploads
+      - ${MEDIA_HOST_DIR:-/var/www/drift/uploads}:/app/uploads
   voice-worker:
     build:
       context: ./backend

@@ -31,15 +31,20 @@ PRINCE2 project "Drift Live Media", pack in `docs/pm/live-media/`. It absorbs th
 - Photos and text go live first. Video comes later and is self-hosted.
 - Other members see a post once the automated moderation check allows it. The author sees it at once.
 - Location is delayed by default (30 minutes, setting `LOCATION_DELAY_MINUTES`). Exact location only if the member chooses it for that post. A new place on a delayed post is created after the delay.
-- Media is stored on the NAS share mounted on the VPS. The Postgres data never goes on it.
+- Media is stored on the existing NAS share (CIFS, about 14 TB, 5.6 TB free on 15 Dec 2026), in a new folder `drift-media` under the mount `/mnt/quantmsnas` on the VPS. The Postgres data never goes on it. The owner chose this on 15 Dec 2026. A separate 50 TB drive the owner mentioned could not be seen from the VPS and is not used.
+- The share and the folder are mode 700 owned by `andre` (uid 1000). The backend container runs as user `node` (uid 1000) and can use the folder. Nginx (`www-data`) cannot, so the backend serves `/uploads/` itself. Do not loosen the share's permissions: it also holds other data.
 - Web first, mobile later.
 
+### Deployed
+- Stage LM-1 (safe foundation) went to production on 15 Dec 2026: migration 050, location masking on every read path, post create with a location setting, web composer selector, deferred new-place job. Checked on the live site: a delayed post shows no region, place or coordinates to an anonymous visitor, and an exact post shows its region and place at once. A delayed post's new place (Garden Villa) appeared 30 minutes later, region and place together, and the backend log showed Pending places: created 1. Steps and rollback: `docs/pm/live-media/LM1-DEPLOY-RUNBOOK.md`.
+- Lesson: `docker compose up -d --build backend` recreated the Postgres container (data was safe on its volume) and left the new backend under a temporary name. Fixed with `docker rename`. Check `docker ps` after every backend rebuild.
+
 ### Built, in pull request, not deployed
-- Stage LM-1 (safe foundation): migration 050, location masking on every read path, post create with a location setting, web composer selector, deferred new-place job. Deploy steps and rollback are in `docs/pm/live-media/LM1-DEPLOY-RUNBOOK.md`. Migration 050 must go to production together with the code, never before it.
+- Stage LM-2 (photo uploads, step 1): photo storage moved behind one service (`backend/src/services/mediaStorage.ts`) with the folder set by `UPLOAD_DIR`. With `MEDIA_REQUIRE_SENTINEL=true` a marker file `.drift-media-ready` must exist in the folder, so an unmounted NAS can never fill the local disk: uploads answer 503 instead. The backend serves `/uploads/` (`backend/src/routes/media.ts`) and nginx proxies to it. Deploy steps and rollback: `docs/pm/live-media/LM2-DEPLOY-RUNBOOK.md`.
 
 ### Open
-- Stage LM-2 (photo uploads) and later stages are not started.
-- Local VPS disk was 87 percent used with 50 GB free on 27 Nov 2026. Do not put media on it.
+- Stage LM-2: the storage move is built and not deployed. Not started yet: thumbnails, live channel and video.
+- Local VPS disk was 88 percent used with 48 GB free on 15 Dec 2026. Do not put media on it.
 
 ## TripGic (flights, hotels and other products)
 

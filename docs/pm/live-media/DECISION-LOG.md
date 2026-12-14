@@ -47,3 +47,5 @@
 - D10 DECIDED yes: the PM docs go into the Drift repo under docs/pm/live-media, the old blog plan is marked superseded, and STATUS.md gets an entry.
 - D5 mobile scope yes: web first. D7 posting limits yes as proposed. D8 live target yes: p95 under 15 seconds. D9 risk and timeline yes: balanced, normal.
 - Push and pull request for the LM-1 code branch approved. Merge and deploy remain the owner's call.
+
+> D11 final 2026-12-15: the owner chose the existing NAS share (about 14 TB, 5.6 TB free), in a new folder drift-media. The 50 TB drive he mentioned is not visible from the VPS and is not used. The folder is mode 700 owned by andre (uid 1000), the backend runs as uid 1000, nginx cannot read it, so the backend serves photos. The share's permissions are not to be loosened because it holds other data. A marker file in the folder makes writes fail closed when the NAS is not mounted.

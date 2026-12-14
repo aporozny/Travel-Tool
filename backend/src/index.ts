@@ -23,6 +23,7 @@ import { membersRouter } from './routes/members';
 import { messagesRouter } from './routes/messages';
 import { photosRouter } from './routes/photos';
 import { communityRouter } from './routes/community';
+import { mediaRouter } from './routes/media';
 import { discoverRouter } from './routes/discover';
 import { offersRouter } from './routes/offers';
 import { profileRouter } from './routes/profile';
@@ -73,6 +74,8 @@ app.use('/api/', apiRateLimit);
 
 // Routes
 app.use('/health', healthRouter);
+// Member photos (LM-2). Nginx hands /uploads/ to the backend because the folder is on the NAS.
+app.use('/uploads', mediaRouter);
 // Who is signed in. Only the token survives a page reload, so the web app asks this on
 // every load to get the user's role back (operators and admins lost their menus without
 // it). Mounted before the auth router so it is not counted by authRateLimit's 10-failures rule.

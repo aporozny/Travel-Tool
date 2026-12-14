@@ -5,22 +5,14 @@ import { pool } from '../utils/db';
 import { authenticate, optionalAuth, AuthenticatedRequest } from '../middleware/authenticate';
 import { resolveOrCreatePlace, DailyPlaceLimitError } from '../services/memberPlaces';
 import { assertNewPlaceAllowance } from '../services/pendingPlaces';
-import * as fs from 'fs';
-import * as path from 'path';
 import * as crypto from 'crypto';
 import sharp from 'sharp';
 import { postCreateRateLimit, commentCreateRateLimit, uploadRateLimit, reportRateLimit } from '../middleware/rateLimit';
 import { moderateAndPersist, type ModerationImage } from '../services/moderation';
+import { saveMedia, readMedia, MEDIA_MIME, MediaUnavailableError, MediaNotFoundError, MEDIA_UNAVAILABLE_MESSAGE } from '../services/mediaStorage';
 import { sendReviewerAlert } from '../services/notifications';
 
 export const communityRouter = Router();
-
-const UPLOAD_DIR = process.env.UPLOAD_DIR || '/app/uploads';
-
-// Ensure upload directory exists
-if (!fs.existsSync(UPLOAD_DIR)) {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
-}
 
 const UUID_RE = /^[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 const isUuid = (s: unknown): s is string => typeof s === 'string' && UUID_RE.test(s);
@@ -54,21 +46,15 @@ const visibleToViewer = (post: string, viewer: string) => `((
 // Only files that came out of POST /community/upload may be attached to a post.
 const UPLOAD_URL_RE = /^\/uploads\/[0-9a-f]{8}-([0-9a-f]{4}-){3}[0-9a-f]{12}\.(jpg|png|webp)$/;
 
-const EXT_TO_MIME: Record<string, ModerationImage['mimeType']> = {
-  jpg: 'image/jpeg',
-  png: 'image/png',
-  webp: 'image/webp',
-};
-
-// Reads a post's already-uploaded (already re-encoded/EXIF-stripped) images back off disk for the
-// moderation pipeline. Every mediaUrls entry has already passed UPLOAD_URL_RE, so its extension is
-// always one of jpg/png/webp -- a lookup miss here would mean that regex changed without this map.
-function loadImagesForModeration(mediaUrls: string[]): ModerationImage[] {
-  return mediaUrls.map((url) => {
-    const filename = path.basename(url);
+// Reads a post's already-uploaded (already re-encoded/EXIF-stripped) images back from the media folder
+// for the moderation pipeline. Every mediaUrls entry has already passed UPLOAD_URL_RE, so its extension
+// is always one of jpg/png/webp. Throws MediaUnavailableError or MediaNotFoundError (services/mediaStorage).
+async function loadImagesForModeration(mediaUrls: string[]): Promise<ModerationImage[]> {
+  return Promise.all(mediaUrls.map(async (url) => {
+    const filename = url.split('/').pop() ?? '';
     const ext = filename.split('.').pop() ?? '';
-    return { data: fs.readFileSync(path.join(UPLOAD_DIR, filename)), mimeType: EXT_TO_MIME[ext] };
-  });
+    return { data: await readMedia(filename), mimeType: MEDIA_MIME[ext] };
+  }));
 }
 
 // Does the file's own first bytes match the type the client claims?
@@ -282,6 +268,17 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
       return res.status(400).json({ message: 'Post must have text or media' });
     }
 
+    // Read the photos now, before anything is saved. If photo storage is down the post stops here, cleanly,
+    // instead of being saved with photos that moderation can never look at.
+    let moderationImages: ModerationImage[];
+    try {
+      moderationImages = await loadImagesForModeration(body.mediaUrls ?? []);
+    } catch (err) {
+      if (err instanceof MediaUnavailableError) return res.status(503).json({ message: MEDIA_UNAVAILABLE_MESSAGE });
+      if (err instanceof MediaNotFoundError) return res.status(400).json({ message: 'One of your photos could not be found. Please upload it again.' });
+      throw err;
+    }
+
     // Determine author type
     const operatorCheck = await pool.query(
       `SELECT id FROM operators WHERE user_id = $1`,
@@ -367,7 +364,7 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
         id: postId,
         authorId: req.user!.id,
         body: body.body ?? '',
-        images: loadImagesForModeration(body.mediaUrls ?? []),
+        images: moderationImages,
       }).catch((err) => console.error('moderateAndPersist (post) failed:', err));
 
       return res.status(201).json({
@@ -801,9 +798,13 @@ communityRouter.post('/upload', authenticate, uploadRateLimit, async (req: Authe
     }
 
     const filename = `${crypto.randomUUID()}.${validTypes[mimeType]}`;
-    const filepath = path.join(UPLOAD_DIR, filename);
 
-    fs.writeFileSync(filepath, clean);
+    try {
+      await saveMedia(filename, clean);
+    } catch (err) {
+      if (err instanceof MediaUnavailableError) return res.status(503).json({ message: MEDIA_UNAVAILABLE_MESSAGE });
+      throw err;
+    }
 
     const url = `/uploads/${filename}`;
     return res.status(201).json({ url });
