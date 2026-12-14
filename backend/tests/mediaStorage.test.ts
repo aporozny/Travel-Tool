@@ -9,7 +9,7 @@ import * as path from 'path';
 import express from 'express';
 import request from 'supertest';
 import {
-  saveMedia, readMedia, assertMediaReady, SENTINEL_NAME,
+  saveMedia, readMedia, removeMedia, assertMediaReady, SENTINEL_NAME,
   MediaUnavailableError, MediaNotFoundError,
 } from '../src/services/mediaStorage';
 import { mediaRouter } from '../src/routes/media';
@@ -54,6 +54,24 @@ describe('without the marker rule (local development)', () => {
 
   it('says not found for a file that does not exist', async () => {
     await expect(readMedia(OTHER)).rejects.toBeInstanceOf(MediaNotFoundError);
+  });
+});
+
+describe('thumbnails and cleanup', () => {
+  const THUMB = '3b80ac4f-22fa-4080-a2b4-065145ad9eda.thumb.jpg';
+  it('saves and reads a thumbnail name', async () => {
+    await saveMedia(THUMB, BYTES);
+    expect((await readMedia(THUMB)).equals(BYTES)).toBe(true);
+  });
+  it('refuses a doubled thumbnail suffix', async () => {
+    await expect(saveMedia('3b80ac4f-22fa-4080-a2b4-065145ad9eda.thumb.thumb.jpg', BYTES)).rejects.toThrow('Invalid media file name');
+  });
+  it('removeMedia deletes a file and never throws', async () => {
+    await saveMedia(NAME, BYTES);
+    await removeMedia(NAME);
+    expect(fs.existsSync(path.join(dir, NAME))).toBe(false);
+    await expect(removeMedia(NAME)).resolves.toBeUndefined();
+    await expect(removeMedia('../escape.jpg')).resolves.toBeUndefined();
   });
 });
 

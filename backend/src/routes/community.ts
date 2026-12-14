@@ -7,9 +7,10 @@ import { resolveOrCreatePlace, DailyPlaceLimitError } from '../services/memberPl
 import { assertNewPlaceAllowance } from '../services/pendingPlaces';
 import * as crypto from 'crypto';
 import sharp from 'sharp';
+import { looksLikeImage, makeWebAndThumb, isAllowedMime, ALLOWED_TYPES, MAX_UPLOAD_BYTES, InvalidImageError } from '../services/imageProcessing';
 import { postCreateRateLimit, commentCreateRateLimit, uploadRateLimit, reportRateLimit } from '../middleware/rateLimit';
 import { moderateAndPersist, type ModerationImage } from '../services/moderation';
-import { saveMedia, readMedia, MEDIA_MIME, MediaUnavailableError, MediaNotFoundError, MEDIA_UNAVAILABLE_MESSAGE } from '../services/mediaStorage';
+import { saveMedia, readMedia, removeMedia, MEDIA_MIME, MediaUnavailableError, MediaNotFoundError, MEDIA_UNAVAILABLE_MESSAGE } from '../services/mediaStorage';
 import { sendReviewerAlert } from '../services/notifications';
 
 export const communityRouter = Router();
@@ -55,16 +56,6 @@ async function loadImagesForModeration(mediaUrls: string[]): Promise<ModerationI
     const ext = filename.split('.').pop() ?? '';
     return { data: await readMedia(filename), mimeType: MEDIA_MIME[ext] };
   }));
-}
-
-// Does the file's own first bytes match the type the client claims?
-function looksLikeImage(buf: Buffer, mimeType: string): boolean {
-  switch (mimeType) {
-    case 'image/jpeg': return buf.length > 3 && buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff;
-    case 'image/png': return buf.length > 8 && buf.subarray(0, 8).equals(Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]));
-    case 'image/webp': return buf.length > 12 && buf.subarray(0, 4).toString('latin1') === 'RIFF' && buf.subarray(8, 12).toString('latin1') === 'WEBP';
-    default: return false;
-  }
 }
 
 // ─── SCHEMAS ─────────────────────────────────────────────────────────────────
@@ -808,6 +799,55 @@ communityRouter.post('/upload', authenticate, uploadRateLimit, async (req: Authe
 
     const url = `/uploads/${filename}`;
     return res.status(201).json({ url });
+  } catch (err) {
+    console.error(err);
+    return res.status(500).json({ message: 'Internal server error' });
+  }
+});
+
+// POST /api/v1/community/upload-image
+// The image file itself is the request body (Content-Type image/jpeg, image/png or image/webp), so it
+// travels about a third smaller than the base64 route above (LM-2 task 2.1). Two files are saved: a web
+// size (longest side 2048 px) and a thumbnail (400 px). All metadata is dropped on the way. The old
+// base64 route stays until LM-2 is signed off, as the rollback.
+communityRouter.post('/upload-image', authenticate, uploadRateLimit, async (req: AuthenticatedRequest, res: Response) => {
+  try {
+    const mimeType = (req.headers['content-type'] ?? '').split(';')[0].trim().toLowerCase();
+    if (!isAllowedMime(mimeType)) return res.status(400).json({ message: 'Invalid image type (use JPEG, PNG or WebP)' });
+
+    const buffer: unknown = req.body;
+    if (!Buffer.isBuffer(buffer) || buffer.length === 0) return res.status(400).json({ message: 'Send the image file as the request body' });
+    if (buffer.length > MAX_UPLOAD_BYTES) return res.status(400).json({ message: 'Image too large (max 10MB)' });
+
+    // The bytes must really be the image type claimed.
+    if (!looksLikeImage(buffer, mimeType)) return res.status(400).json({ message: 'That file is not a valid image' });
+
+    let made;
+    try {
+      made = await makeWebAndThumb(buffer, mimeType);
+    } catch (err) {
+      if (err instanceof InvalidImageError) return res.status(400).json({ message: 'That file is not a valid image' });
+      throw err;
+    }
+
+    const id = crypto.randomUUID();
+    const ext = ALLOWED_TYPES[mimeType];
+    const webName = `${id}.${ext}`;
+    const thumbName = `${id}.thumb.${ext}`;
+    try {
+      await saveMedia(webName, made.web);
+      try {
+        await saveMedia(thumbName, made.thumb);
+      } catch (err) {
+        await removeMedia(webName);
+        throw err;
+      }
+    } catch (err) {
+      if (err instanceof MediaUnavailableError) return res.status(503).json({ message: MEDIA_UNAVAILABLE_MESSAGE });
+      throw err;
+    }
+
+    return res.status(201).json({ url: `/uploads/${webName}`, thumbUrl: `/uploads/${thumbName}` });
   } catch (err) {
     console.error(err);
     return res.status(500).json({ message: 'Internal server error' });

@@ -31,3 +31,35 @@ Photos are saved in and served from the Drift media folder on the NAS. The backe
 ## Rollback
 1. Remove the two lines from .env, rebuild the backend, and put the nginx file back to the old alias block.
 2. Photos already saved stay on the NAS. Copy them back to /var/www/drift/uploads first if any matter.
+
+
+# LM-2 task 2.1: raw photo upload with web size and thumbnail (draft, nothing run)
+
+Status: written 15 Dec 2026. Each server step needs the owner's go-ahead. Step 1 above is already deployed.
+
+## What ships
+- New route POST /api/v1/community/upload-image takes the raw file (JPEG, PNG or WebP, up to 10 MB). No base64.
+- The backend saves two files per photo on the NAS: NAME.ext (longest side 2048) and NAME.thumb.ext (longest side 400). Metadata is removed from both.
+- The web composer shows upload progress and blocks Post until uploads finish.
+- nginx gets a new exact location for the route with an 11 MB body limit.
+- The old base64 route stays unchanged as a rollback.
+
+## Deploy (order matters: backend and nginx first, then web)
+1. Back up the nginx file: cp /etc/nginx/sites-enabled/drift.conf ~/backups/nginx-drift-before-lm2-1
+   (use the same path as in step 1 of the LM-2 runbook if it differs)
+2. Pull: cd ~/projects/drift && git pull --ff-only origin main
+3. Rebuild the backend: docker compose up -d --build backend
+4. Check the name straight away: docker ps | grep -E "backend|postgres"  (backend must be traveller-backend, Postgres must still be Up for a long time)
+5. Install the nginx file the same way as before, then sudo nginx -t and, only if it says ok, sudo systemctl reload nginx
+6. Deploy the web: bash deploy/deploy-web.sh
+
+## Verify
+1. Upload one large photo (over 3000 pixels) in a new post.
+2. List the NAS folder, newest first: ls -lt /mnt/quantmsnas/drift-media | head -5  (expect two new files, NAME.jpg and NAME.thumb.jpg, the thumb much smaller)
+3. Open the post. The photo must show. Check the feed grid of a post with two or more photos loads the thumbnails.
+4. Upload a text file renamed to .jpg. The site must refuse it, and no new file appears on the NAS.
+
+## Rollback
+1. git revert the merge commit, rebuild the backend, redeploy the web with bash deploy/deploy-web.sh.
+2. Put the saved nginx file back, sudo nginx -t, then reload.
+3. Photos already saved stay valid. The old base64 route keeps working throughout.
