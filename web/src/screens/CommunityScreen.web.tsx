@@ -2,6 +2,19 @@ import React, { useState, useEffect, useRef } from 'react';
 import { WhosGoingPanel } from './WhosGoingPanel';
 import api from '../services/api.web';
 
+// A random version 4 ID for one post. crypto.randomUUID needs a secure page, so there is a fallback.
+function newRequestId(): string {
+  const c: any = (globalThis as any).crypto;
+  if (c && typeof c.randomUUID === 'function') return c.randomUUID();
+  const b = new Uint8Array(16);
+  if (c && c.getRandomValues) c.getRandomValues(b); else for (let i = 0; i < 16; i++) b[i] = Math.floor(Math.random() * 256);
+  b[6] = (b[6] & 0x0f) | 0x40;
+  b[8] = (b[8] & 0x3f) | 0x80;
+  const h = Array.from(b, (x) => x.toString(16).padStart(2, '0')).join('');
+  return h.slice(0, 8) + '-' + h.slice(8, 12) + '-' + h.slice(12, 16) + '-' + h.slice(16, 20) + '-' + h.slice(20);
+}
+
+
 // ─── Design tokens ────────────────────────────────────────────────────────────
 const C = {
   gold:      '#C9A84C',
@@ -601,6 +614,10 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
   const addingNewPlace = !selectedPlace && !!newPlaceName.trim() && !!geocodedPoint;
   const newPlaceBlocked = addingNewPlace && locationPrecision === 'city';
 
+  // One random ID per post. It is sent again on every retry so a post that was saved but whose reply was
+  // lost is never made twice. A new ID is made only after a post succeeds.
+  const requestIdRef = useRef<string>(newRequestId());
+
   const handleSubmit = async () => {
     if (!body.trim() && images.length === 0) return;
     if (newPlaceBlocked) return;
@@ -612,6 +629,7 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
         mediaUrls: images,
         visibility: 'public',
         locationPrecision,
+        clientRequestId: requestIdRef.current,
       };
       if (selectedPlace) {
         payload.placeId = selectedPlace.id;
@@ -624,6 +642,7 @@ function ComposeModal({ onClose, onPosted }: { onClose: () => void; onPosted: ()
         };
       }
       await api.post('/community/posts', payload);
+      requestIdRef.current = newRequestId();
       onPosted();
     } catch (e: any) {
       const message = e.response?.data?.message;
