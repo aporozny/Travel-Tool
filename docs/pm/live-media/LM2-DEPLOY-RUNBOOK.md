@@ -63,3 +63,40 @@ Status: written 15 Dec 2026. Each server step needs the owner's go-ahead. Step 1
 1. git revert the merge commit, rebuild the backend, redeploy the web with bash deploy/deploy-web.sh.
 2. Put the saved nginx file back, sudo nginx -t, then reload.
 3. Photos already saved stay valid. The old base64 route keeps working throughout.
+
+
+# LM-2 task 2.2: safe retry of a post (draft, nothing run)
+
+Status: written 15 Dec 2026. Each server step needs the owner's go-ahead. The commands avoid backslashes and asterisks because the owner's terminal garbles them.
+
+## What ships
+- Migration 051: one nullable column client_request_id and a partial unique index on author and ID in community_posts. Additive only. Existing posts keep NULL.
+- Post create accepts an optional clientRequestId. A retry of a saved post returns it with HTTP 200 and creates nothing.
+- The web composer sends one ID per post and makes a new one only after a post succeeds.
+
+## Order matters
+Migration first, then backend, then web. The backend writes the new column, so it must exist before the new backend runs.
+
+## Before
+1. Backup the database: docker exec traveller-postgres pg_dump -U traveller -Fc traveller_dev > ~/backups/before-051.dump
+2. Check the file is not empty: ls -la ~/backups/before-051.dump
+3. Check the column is absent: docker exec traveller-postgres psql -U traveller -d traveller_dev -c "select column_name from information_schema.columns where table_name = 'community_posts' and column_name = 'client_request_id'"  (expect 0 rows)
+
+## Deploy
+1. Pull: cd ~/projects/drift && git pull --ff-only origin main
+2. Apply the migration: docker exec -i traveller-postgres psql -U traveller -d traveller_dev < backend/src/utils/migrations/051_post_client_request_id.sql
+   (expect BEGIN, ALTER TABLE, CREATE INDEX, COMMIT)
+3. Rebuild the backend: docker compose up -d --build backend
+4. Check the names straight away: docker ps | grep -E "backend|postgres"  (backend must be traveller-backend, Postgres must not have restarted)
+5. Deploy the web: bash deploy/deploy-web.sh
+6. Close the site tab and open it again in a private window, so the browser runs the new page code.
+
+## Verify
+1. Make a normal post. It saves as before.
+2. Check the ID was stored: docker exec traveller-postgres psql -U traveller -d traveller_dev -c "select id, client_request_id is not null as has_id from community_posts order by created_at desc limit 3"  (the new post shows t)
+3. Retry check without waiting for a bad connection: use the browser developer tools Network tab, copy the post request as curl, send it twice. The second answer must be HTTP 200 with the same postId, and only one post must exist.
+
+## Rollback
+1. Put the previous backend back: git revert the merge commit, rebuild the backend, redeploy the web.
+2. The migration can stay, because old code ignores the column. To remove it: docker exec -i traveller-postgres psql -U traveller -d traveller_dev < docs/pm/live-media/LM2-ROLLBACK-051.sql
+3. Restore from ~/backups/before-051.dump only if data is damaged, which this change cannot do on its own.

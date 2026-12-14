@@ -79,6 +79,9 @@ const createPostSchema = z.object({
     category: z.enum(['food', 'accommodation', 'activity', 'transport']),
   }).optional(),
   operatorId: z.string().uuid().optional(),
+  // One random ID per post, sent again on every retry (migration 051). A retry of a post that was already
+  // saved returns that post instead of making a second one. Optional, so older clients work as before.
+  clientRequestId: z.string().uuid().optional(),
   visibility: z.enum(['public', 'connections', 'private']).default('public'),
   // How much of the location other members see (migration 050). Delayed unless the member chooses
   // otherwise, so a client that does not send this field stays private.
@@ -251,12 +254,38 @@ communityRouter.get('/discover', optionalAuth, async (req: AuthenticatedRequest,
 // ─── POSTS ────────────────────────────────────────────────────────────────────
 
 // POST /api/v1/community/posts
+// The reply a successful create sends, for a post this member already saved under this request ID.
+async function findPostByRequestId(authorId: string, requestId: string) {
+  const found = await pool.query(
+    `SELECT id, created_at, place_id, location_precision, location_visible_at
+       FROM community_posts
+      WHERE author_id = $1 AND client_request_id = $2 AND is_deleted = FALSE`,
+    [authorId, requestId]
+  );
+  if (found.rows.length === 0) return null;
+  const r = found.rows[0];
+  return {
+    postId: r.id,
+    createdAt: r.created_at,
+    placeId: r.place_id ?? null,
+    locationPrecision: r.location_precision,
+    locationVisibleAt: r.location_visible_at,
+  };
+}
+
 communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: AuthenticatedRequest, res: Response) => {
   try {
     const body = createPostSchema.parse(req.body);
 
     if (!body.body && (!body.mediaUrls || body.mediaUrls.length === 0)) {
       return res.status(400).json({ message: 'Post must have text or media' });
+    }
+
+    // A retry of a post that was already saved returns that post and does nothing else: no second post, no
+    // second place, no second moderation run. Only runs when the client sent a request ID.
+    if (body.clientRequestId) {
+      const existing = await findPostByRequestId(req.user!.id, body.clientRequestId);
+      if (existing) return res.status(200).json(existing);
     }
 
     // Read the photos now, before anything is saved. If photo storage is down the post stops here, cleanly,
@@ -326,15 +355,26 @@ communityRouter.post('/posts', authenticate, postCreateRateLimit, async (req: Au
       const post = await client.query(
         `INSERT INTO community_posts
            (author_id, author_type, body, region, lat, lng, place_id, operator_id, visibility,
-            location_precision, location_visible_at, pending_new_place)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb)
+            location_precision, location_visible_at, pending_new_place, client_request_id)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12::jsonb, $13)
+         ON CONFLICT (author_id, client_request_id) WHERE client_request_id IS NOT NULL DO NOTHING
          RETURNING id, created_at, location_precision, location_visible_at`,
         [req.user!.id, authorType, body.body ?? '', body.region ?? null,
          body.lat ?? null, body.lng ?? null, resolvedPlaceId,
          body.operatorId ?? null, body.visibility,
          body.locationPrecision, locationVisibleAtFor(body.locationPrecision),
-         pendingNewPlace ? JSON.stringify(pendingNewPlace) : null]
+         pendingNewPlace ? JSON.stringify(pendingNewPlace) : null,
+         body.clientRequestId ?? null]
       );
+
+      // Two identical requests at the same instant: the unique rule lets one win. This one lost, so it
+      // saves nothing and returns the winner's post.
+      if (post.rows.length === 0) {
+        await client.query('ROLLBACK');
+        const winner = body.clientRequestId ? await findPostByRequestId(req.user!.id, body.clientRequestId) : null;
+        if (winner) return res.status(200).json(winner);
+        return res.status(409).json({ message: 'This post was already submitted. Please check your feed.' });
+      }
 
       const postId = post.rows[0].id;
 
