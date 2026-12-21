@@ -15,7 +15,7 @@ export const authRouter = Router();
 // Bump whenever the published Terms/Privacy draft materially changes --
 // existing acceptances stay valid for their own version; this is an
 // append-only log (consent.ts), never a value that gets overwritten.
-const TERMS_VERSION = 'terms_of_service_v0.2';
+const TERMS_VERSION = 'terms_of_service_v0.3';
 
 const COMMON_PASSWORDS = new Set([
   'password', 'password1', 'password123', '12345678', '123456789',
