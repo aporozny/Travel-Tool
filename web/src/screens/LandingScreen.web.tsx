@@ -110,18 +110,18 @@ export default function LandingScreen({ onJoin, onLogin }: Props) {
         <div style={{ ...s.heroVisual, ...(isMobile ? mobile.heroVisual : {}) }}>
           <div style={s.heroCard}>
             <div style={s.heroCardTop}>
-              <div style={s.heroCardAvatar}>A</div>
+              <div style={s.heroCardAvatar}>D</div>
               <div>
-                <p style={s.heroCardName}>Andre</p>
-                <p style={s.heroCardMeta}>Solo · Mid budget · Diver</p>
+                <p style={s.heroCardName}>How Drift works</p>
+                <p style={s.heroCardMeta}>Free to join</p>
               </div>
             </div>
             <p style={s.heroCardText}>
-              "Found a dive operator in Nusa Penida I never would have found on my own.
-              The community recommendation was spot on."
+              Ask travellers who have been there and get recommendations
+              from people in the community.
             </p>
             <div style={s.heroCardTags}>
-              {['Scuba diving', 'Nusa Penida', 'Budget mid'].map(t => (
+              {['Community', 'Local knowledge', 'Free to join'].map(t => (
                 <span key={t} style={s.heroCardTag}>{t}</span>
               ))}
             </div>

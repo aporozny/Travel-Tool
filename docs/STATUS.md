@@ -1,6 +1,6 @@
 # Drift: current status
 
-Last updated: 3 Dec 2026. This is the single source of truth. Update it whenever a decision is made or work finishes. Written from the Claude Code side plus the claude.ai ad-copy document; items marked **(unverified)** came from memory or documents not re-checked.
+Last updated: 21 Dec 2026. This is the single source of truth. Update it whenever a decision is made or work finishes. Written from the Claude Code side plus the claude.ai ad-copy document; items marked **(unverified)** came from memory or documents not re-checked.
 
 ## Launch
 
@@ -17,10 +17,10 @@ Drift is launching worldwide.
 
 ### Open
 - A lawyer should review the privacy and terms page, including the EU/UK rights wording and the seller-of-travel position.
-- `TERMS_VERSION` in `backend/src/routes/auth.ts` is still `terms_of_service_v0.2` although the Terms changed.
+- `TERMS_VERSION` in `backend/src/routes/auth.ts` bumped to `terms_of_service_v0.3` (21 Dec 2026, in PR, not deployed). Existing members keep their v0.2 consent record. The legal page still says "Last updated 7 November 2026"; update it with the lawyer's review.
 - Cause of the earlier Cloudflare 530 outage was never found.
 - Old backups `web/dist.bak-4nov` and `web/dist.bak-5nov` on the VPS can be deleted.
-- CI was failing on 2 lint errors **(unverified, check)**.
+- CI lint checked 21 Dec 2026: backend lint has 0 errors and 9 unused-variable warnings; backend and web type-check pass. Backend tests were not run (they need Postgres and Redis); check the CI result on the PR.
 - Later: scan Safety Line call transcripts (`sos_ai_calls`) with a local script once there is real call volume. Do not send transcripts to a third-party session store (privacy).
 
 ## Live media (photos and video posted as members travel)
@@ -89,7 +89,7 @@ Source: claude.ai artifact "Drift Ad Copy: Deals, Safety, Share Everywhere" (26 
 ### From the claude.ai chats (Oct to Nov 2026, relayed by the owner, not re-checked)
 - Ad images exist: claude.ai Design file "Drift Meta Ads" (7 artboards: square for 1A, 2A, 2C and solo travellers; story for deals, free SOS and solo travellers). Text and graphics only, no place names. Needs export as PNG and upload in Ads Manager.
 - Suggested starting budget about A$20 a day: A$8 set 1, A$6 solo travellers, A$6 safety. Campaign objective Leads, conversion event CompleteRegistration.
-- **Fix before paying for ads:** the homepage testimonial is from "Andre" about a Nusa Penida dive operator. A founder review shown as a member review is a fake-review risk under Australian Consumer Law, and it names a place. Replace it with a real member quote or label it as from the founder.
+- **Fixed in PR (21 Dec 2026, not deployed):** the homepage hero card no longer shows a founder review or a place name; it is now a plain "How Drift works" card. Add a real member quote later if one exists. Original problem: the homepage testimonial is from "Andre" about a Nusa Penida dive operator. A founder review shown as a member review is a fake-review risk under Australian Consumer Law, and it names a place. Replace it with a real member quote or label it as from the founder.
 - **Pixel check:** in Meta Events Manager use Test Events on drifttravel.app and confirm PageView and CompleteRegistration appear (accept the banner first, or nothing fires). If CompleteRegistration is missing, it must be added to the sign-up code.
 - Meta Business Suite checks: Facebook Page and Instagram connected, ad account with a card, drifttravel.app domain verified.
 - New sign-up alert (email and WhatsApp per sign-up, daily total at 8pm) is half done: n8n's database login points at a dev pipeline database, not Drift's, so n8n cannot see Drift sign-ups yet. Needs a read-only look at Drift's user table and a new n8n database login.
@@ -117,6 +117,6 @@ In-app chat, web first. Jobs: destination ideas from Drift's place catalog, and 
 Gate 0 approved 29 Oct: brands Drift, The Pasta Lab Osteria, Tapasita, fullcb.com.au; build Facebook and X first; Reddit is an assisted channel. Decision D7 (29 Oct): Drift Facebook runs as an assisted channel (the workflow emails the approved text and the owner posts it by hand) because Meta access to the Drift Travel Page could not be set up. X posting costs about US$0.015 per post and US$0.20 per post with a link (every Drift draft has a link); no X credits bought and not approved to spend as of 29 Oct. Standing rule restated: confirm the plan before executing.
 
 ## Planned, not built
-- Safety+ (family alerts on a missed check-in).
+- Safety+ (family alerts on a missed check-in). Checked in code 21 Dec 2026: there is no Stripe subscription code and no `requireSafetyPlus`, so paid Safety+ is not built. The missed check-in monitor (`backend/src/services/safetyMonitor.ts`) exists and runs every minute: it pages the Drift reviewer, and messages emergency contacts only when `SAFETY_NOTIFY_CONTACTS=on` (off by default). Do not advertise Safety+ or family alerts until payments are built and that switch is deliberately turned on.
 - Blog post sharing to connected social accounts (Facebook and Instagram need business or creator accounts; TikTok needs approval; X charges for API posting).
 - Member rates on flights, hotels and activities.
