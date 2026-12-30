@@ -1,6 +1,6 @@
 # Drift: current status
 
-Last updated: 3 Dec 2026. This is the single source of truth. Update it whenever a decision is made or work finishes. Written from the Claude Code side plus the claude.ai ad-copy document; items marked **(unverified)** came from memory or documents not re-checked.
+Last updated: 30 Dec 2026. This is the single source of truth. Update it whenever a decision is made or work finishes. Written from the Claude Code side plus the claude.ai ad-copy document; items marked **(unverified)** came from memory or documents not re-checked.
 
 ## Launch
 
@@ -48,6 +48,27 @@ PRINCE2 project "Drift Live Media", pack in `docs/pm/live-media/`. It absorbs th
 ### Open
 - Not started yet in LM-2: live channel, moderation hook for live posts, posting limits, soak test, go-live gate. Video is later.
 - Local VPS disk was 88 percent used with 48 GB free on 15 Dec 2026. Do not put media on it.
+
+## Flights (Duffel)
+
+Full guide (how it works, fixing, deploying, rebuilding): `docs/DUFFEL-FLIGHTS.md`.
+
+### Built, in pull request, not deployed (30 Dec 2026)
+- Airport search by city or name; included bags and refund/change rules; extra bags and seats at checkout; traveller cancellation; no retry after an order fails with a 500, 502 or lost connection (it could book twice).
+- Needs migration 052 before the backend is deployed.
+- Not run against Duffel or a real database. Flights stays hidden on the live site.
+
+### Decisions (made while building, owner to confirm)
+- Extras are sold at Duffel's price plus the markup percentage, at least 2.00 more per paid item.
+- On cancellation the owner refunds the airline's amount by hand; Drift keeps its booking fee.
+
+### Open
+- Ask Duffel whether this account can use Payment Intents with a live key (their docs say no new customers), and about Stays access (403).
+- Is the 12% markup on SYD, MEL and BNE to DPS intended? It overrides the global 8%.
+- Check keeping the booking fee against Australian Consumer Law.
+- Decide fees and refunds for booking changes (not built).
+- Add Duffel's legal notices and traveller device headers; hide Duffel's cost prices in the extras response.
+- Run live test checkout E-061 to E-065.
 
 ## TripGic (flights, hotels and other products)
 
