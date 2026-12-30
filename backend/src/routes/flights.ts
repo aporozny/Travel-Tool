@@ -3,6 +3,7 @@ import { z } from "zod";
 import { DuffelError } from "@duffel/api";
 import { authenticate, AuthenticatedRequest } from "../middleware/authenticate";
 import { searchFlights, listFlightOrders, routeOfOffer, getActiveMarkupRule, computeMarkup, type FlightOfferView } from "../services/flights";
+import { quoteCancellation, confirmCancellation } from "../services/flightCancellation";
 import { loadExtras, extraMarkup, type ChosenExtra } from "../services/flightExtras";
 import {
 	createCheckoutPaymentIntent, confirmCheckoutPaymentIntent, placeOrder, listOpenPayments, requestRefund, markRefunded,
@@ -179,6 +180,33 @@ flightsRouter.get("/offers/:offerId/extras", authenticate, requireAdminWhileDuff
 			markup: extraMarkup(rule),
 		});
 	} catch (err) {
+		if (respondToDuffelError(err, res)) return;
+		console.error(err);
+		return res.status(500).json({ message: "Internal server error" });
+	}
+});
+
+flightsRouter.post("/orders/:orderId/cancellation", authenticate, requireAdminWhileDuffelTest, async (req: AuthenticatedRequest, res: Response) => {
+	try {
+		const orderId = z.string().uuid().parse(req.params.orderId);
+		return res.json(await quoteCancellation(req.user!.id, orderId));
+	} catch (err) {
+		if (err instanceof z.ZodError) return res.status(404).json({ message: "Booking not found" });
+		if (respondToPaymentError(err, res)) return;
+		if (respondToDuffelError(err, res)) return;
+		console.error(err);
+		return res.status(500).json({ message: "Internal server error" });
+	}
+});
+
+flightsRouter.post("/orders/:orderId/cancellation/confirm", authenticate, requireAdminWhileDuffelTest, async (req: AuthenticatedRequest, res: Response) => {
+	try {
+		const orderId = z.string().uuid().parse(req.params.orderId);
+		const { quoteId } = z.object({ quoteId: z.string().regex(/^[A-Za-z0-9_]+$/) }).parse(req.body);
+		return res.json(await confirmCancellation(req.user!.id, orderId, quoteId));
+	} catch (err) {
+		if (err instanceof z.ZodError) return res.status(400).json({ message: "Validation error", errors: err.errors });
+		if (respondToPaymentError(err, res)) return;
 		if (respondToDuffelError(err, res)) return;
 		console.error(err);
 		return res.status(500).json({ message: "Internal server error" });

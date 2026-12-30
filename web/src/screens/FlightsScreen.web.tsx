@@ -5,6 +5,7 @@ import { Price, CurrencySelect, useCurrency, sumPrices } from '../services/curre
 import PendingFlightPayments from './PendingFlightPayments.web';
 import AirportInput from '../components/AirportInput.web';
 import FareDetails, { type FareInfo } from '../components/FareDetails.web';
+import CancelBooking from '../components/CancelBooking.web';
 import type { ChosenExtra } from '../components/FlightExtras.web';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, CardNumberElement, CardExpiryElement, CardCvcElement, useStripe, useElements } from '@stripe/react-stripe-js';
@@ -840,6 +841,7 @@ export default function FlightsScreen() {
                   {slice.originAirport} → {slice.destinationAirport} · {formatTime(slice.departingAt)} - {formatTime(slice.arrivingAt)}
                 </p>
               ))}
+              {order.status === 'confirmed' && <CancelBooking orderId={order.id} onCancelled={loadMyOrders} />}
             </div>
           ))}
         </div>
