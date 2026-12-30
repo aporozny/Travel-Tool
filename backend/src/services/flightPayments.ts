@@ -5,7 +5,7 @@ import { notifyOrderChanged } from "./tripNotifications";
 import { sendReviewerAlert } from "./notifications";
 import {
 	OrderPlacementError, classifyOrderError, describeError, canRetryAfter, needsRefund, travellerMessage, paymentCoversPrice,
-	validatePassengersForOffer, type OrderFailureCode, type PassengerInput,
+	validatePassengersForOffer, orderMayExist, type OrderFailureCode, type PassengerInput,
 } from "./flightPaymentRules";
 
 // The Duffel checkout, with a record of every payment.
@@ -225,14 +225,20 @@ async function performOrder(row: PaymentRow): Promise<PlacedOrder> {
 		type: offer.passengers.find((op) => op.id === p.id)?.type ?? "adult",
 	}));
 
-	const orderResponse = await duffel.orders.create({
-		selected_offers: [offer.id],
-		passengers: orderPassengers as any,
-		payments: [{ type: "balance", amount: offer.total_amount, currency: offer.total_currency }],
-		type: "instant",
-		metadata: { payment_intent_id: row.duffel_payment_intent_id },
-	});
-	const order = orderResponse.data;
+	let order;
+	try {
+		order = (await duffel.orders.create({
+			selected_offers: [offer.id],
+			passengers: orderPassengers as any,
+			payments: [{ type: "balance", amount: offer.total_amount, currency: offer.total_currency }],
+			type: "instant",
+			metadata: { payment_intent_id: row.duffel_payment_intent_id },
+		})).data;
+	} catch (err) {
+		// "stuck" is never retried or refunded automatically: the owner checks Duffel first.
+		if (orderMayExist(err)) throw new OrderPlacementError("stuck", `Check Duffel before refunding: ${describeError(err)}`);
+		throw err;
+	}
 
 	// From here the airline HAS booked. Anything that goes wrong is our own recording, and
 	// must keep the order id so it is never booked twice.
