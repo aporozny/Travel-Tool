@@ -1,12 +1,13 @@
 import { pool } from "../utils/db";
 import { getDuffelClient, isDuffelTestMode } from "../utils/duffelClient";
-import { reverifyOffer, applyMarkup, routeOfOffer } from "./flights";
+import { reverifyOffer, applyMarkup, routeOfOffer, getActiveMarkupRule } from "./flights";
 import { notifyOrderChanged } from "./tripNotifications";
 import { sendReviewerAlert } from "./notifications";
 import {
 	OrderPlacementError, classifyOrderError, describeError, canRetryAfter, needsRefund, travellerMessage, paymentCoversPrice,
 	validatePassengersForOffer, orderMayExist, type OrderFailureCode, type PassengerInput,
 } from "./flightPaymentRules";
+import { loadExtras, extrasCatalogue, extraMarkup, priceExtras, type ChosenExtra } from "./flightExtras";
 
 // The Duffel checkout, with a record of every payment.
 //
@@ -49,6 +50,7 @@ interface PaymentRow {
 	currency: string;
 	status: string;
 	passengers: PassengerInput[] | null;
+	services: ChosenExtra[] | null;
 	flight_order_id: string | null;
 	duffel_order_id: string | null;
 	attempts: number;
@@ -92,9 +94,17 @@ async function loadPayment(paymentIntentId: string, userId: string): Promise<Pay
 	return rows[0];
 }
 
+// The chosen bags and seats at Duffel's current prices; null if any is no longer on sale.
+async function currentExtras(offer: any, services: ChosenExtra[] | null | undefined): Promise<{ cost: number; charged: number } | null> {
+	if (!services?.length) return { cost: 0, charged: 0 };
+	const fresh = await loadExtras(offer.id);
+	const rule = await getActiveMarkupRule(routeOfOffer(offer));
+	return priceExtras(services, extrasCatalogue(fresh.offer, fresh.seatMaps), offer.total_currency, extraMarkup(rule));
+}
+
 // ─── Step 1: create the payment intent ───────────────────────────────────────
 
-export async function createCheckoutPaymentIntent(params: { userId: string; offerId: string; passengers?: PassengerInput[] }): Promise<PaymentIntentView> {
+export async function createCheckoutPaymentIntent(params: { userId: string; offerId: string; passengers?: PassengerInput[]; services?: ChosenExtra[] }): Promise<PaymentIntentView> {
 	const duffel = getDuffelClient();
 	const offer = await reverifyOffer(params.offerId);
 	if (new Date(offer.expires_at) < new Date()) throw new PaymentError(409, "This fare has expired -- please search again");
@@ -108,12 +118,16 @@ export async function createCheckoutPaymentIntent(params: { userId: string; offe
 	const baseAmount = parseFloat(offer.base_amount) + (offer.tax_amount ? parseFloat(offer.tax_amount) : 0);
 	const { totalAmount } = await applyMarkup(baseAmount, routeOfOffer(offer));
 
-	const response = await duffel.paymentIntents.create({ amount: totalAmount.toFixed(2), currency: offer.total_currency });
+	const extras = await currentExtras(offer, params.services);
+	if (!extras) throw new PaymentError(409, "One of the extra bags or seats is no longer available. Please choose again.");
+
+	const response = await duffel.paymentIntents.create({ amount: (totalAmount + extras.charged).toFixed(2), currency: offer.total_currency });
 	await pool.query(
-		`INSERT INTO flight_payments (duffel_payment_intent_id, user_id, duffel_offer_id, summary, amount, currency, passengers, is_test)
-		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+		`INSERT INTO flight_payments (duffel_payment_intent_id, user_id, duffel_offer_id, summary, amount, currency, passengers, is_test, services)
+		 VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)`,
 		[response.data.id, params.userId, offer.id, describeOffer(offer), response.data.amount, response.data.currency,
-			params.passengers ? JSON.stringify(params.passengers) : null, isDuffelTestMode()]
+			params.passengers ? JSON.stringify(params.passengers) : null, isDuffelTestMode(),
+			params.services?.length ? JSON.stringify(params.services) : null]
 	);
 	return {
 		id: response.data.id,
@@ -206,7 +220,8 @@ async function performOrder(row: PaymentRow): Promise<PlacedOrder> {
 	const { totalAmount, markupAmount, ruleId } = await applyMarkup(baseAmount, routeOfOffer(offer));
 	// The card was charged the price shown at checkout. If the fare has moved above that, do
 	// not book at a loss: refund instead.
-	if (!paymentCoversPrice(parseFloat(row.amount), totalAmount)) throw new OrderPlacementError("price_changed");
+	const extras = await currentExtras(offer, row.services);
+	if (!extras || !paymentCoversPrice(parseFloat(row.amount), totalAmount + extras.charged)) throw new OrderPlacementError("price_changed");
 
 	const passengers = row.passengers;
 	if (!passengers?.length) throw new OrderPlacementError("passenger_details", "No passenger details on file for this payment");
@@ -230,7 +245,12 @@ async function performOrder(row: PaymentRow): Promise<PlacedOrder> {
 		order = (await duffel.orders.create({
 			selected_offers: [offer.id],
 			passengers: orderPassengers as any,
-			payments: [{ type: "balance", amount: offer.total_amount, currency: offer.total_currency }],
+			services: row.services ?? undefined,
+			payments: [{
+				type: "balance",
+				amount: extras.cost ? (parseFloat(offer.total_amount) + extras.cost).toFixed(2) : offer.total_amount,
+				currency: offer.total_currency,
+			}],
 			type: "instant",
 			metadata: { payment_intent_id: row.duffel_payment_intent_id },
 		})).data;
@@ -244,7 +264,7 @@ async function performOrder(row: PaymentRow): Promise<PlacedOrder> {
 	// must keep the order id so it is never booked twice.
 	try {
 		await pool.query("UPDATE flight_payments SET duffel_order_id = $2, updated_at = NOW() WHERE id = $1", [row.id, order.id]);
-		return await recordOrder(row, { order, sourceOfferId: offer.id, cost: baseAmount, currency: offer.total_currency, charged: totalAmount, markup: markupAmount, ruleId, orderPassengers });
+		return await recordOrder(row, { order, sourceOfferId: offer.id, cost: baseAmount + extras.cost, currency: offer.total_currency, charged: totalAmount + extras.charged, markup: markupAmount + extras.charged - extras.cost, ruleId, orderPassengers });
 	} catch (err) {
 		throw new OrderPlacementError("unrecorded_order", describeError(err), order.id);
 	}

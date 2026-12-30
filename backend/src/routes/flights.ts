@@ -2,7 +2,8 @@ import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { DuffelError } from "@duffel/api";
 import { authenticate, AuthenticatedRequest } from "../middleware/authenticate";
-import { searchFlights, listFlightOrders, type FlightOfferView } from "../services/flights";
+import { searchFlights, listFlightOrders, routeOfOffer, getActiveMarkupRule, computeMarkup, type FlightOfferView } from "../services/flights";
+import { loadExtras, extraMarkup, type ChosenExtra } from "../services/flightExtras";
 import {
 	createCheckoutPaymentIntent, confirmCheckoutPaymentIntent, placeOrder, listOpenPayments, requestRefund, markRefunded,
 	PaymentError, OrderFailedAfterPayment,
@@ -114,6 +115,7 @@ const paymentIntentSchema = z.object({
 	// Checked, and kept, BEFORE the card is charged: a bad phone number or a wrong passenger
 	// list is caught while it costs nothing to fix (it used to be found only after payment).
 	passengers: z.array(passengerInputSchema).min(1).optional(),
+	services: z.array(z.object({ id: z.string().min(1), quantity: z.number().int().min(1).max(10) })).max(60).optional(),
 });
 
 // Answers for the payment ledger's own errors. Returns true when it has replied.
@@ -149,8 +151,8 @@ function validationMessage(err: z.ZodError): string {
 // ever reaches this server.
 flightsRouter.post("/payment-intents", authenticate, requireAdminWhileDuffelTest, async (req: AuthenticatedRequest, res: Response) => {
 	try {
-		const { offerId, passengers } = paymentIntentSchema.parse(req.body);
-		const intent = await createCheckoutPaymentIntent({ userId: req.user!.id, offerId, passengers });
+		const { offerId, passengers, services } = paymentIntentSchema.parse(req.body);
+		const intent = await createCheckoutPaymentIntent({ userId: req.user!.id, offerId, passengers, services: services as ChosenExtra[] | undefined });
 		return res.json(intent);
 	} catch (err) {
 		if (err instanceof z.ZodError) return res.status(400).json({ message: validationMessage(err), errors: err.errors });
@@ -158,6 +160,25 @@ flightsRouter.post("/payment-intents", authenticate, requireAdminWhileDuffelTest
 		if (err instanceof Error && err.message.includes("not configured")) {
 			return res.status(503).json({ message: "Flight booking is not yet available" });
 		}
+		if (respondToDuffelError(err, res)) return;
+		console.error(err);
+		return res.status(500).json({ message: "Internal server error" });
+	}
+});
+
+// What the seat and bag picker needs. The fare's totals are replaced with Drift's price,
+// so the browser never sees what Drift pays.
+flightsRouter.get("/offers/:offerId/extras", authenticate, requireAdminWhileDuffelTest, async (req: AuthenticatedRequest, res: Response) => {
+	try {
+		const { offer, seatMaps } = await loadExtras(req.params.offerId);
+		const rule = await getActiveMarkupRule(routeOfOffer(offer));
+		const total = computeMarkup(parseFloat(offer.total_amount), rule).totalAmount.toFixed(2);
+		return res.json({
+			offer: { ...offer, total_amount: total, base_amount: total, tax_amount: "0.00" },
+			seatMaps,
+			markup: extraMarkup(rule),
+		});
+	} catch (err) {
 		if (respondToDuffelError(err, res)) return;
 		console.error(err);
 		return res.status(500).json({ message: "Internal server error" });
