@@ -3,8 +3,15 @@ import api from '../services/api.web';
 import { useTripgicBookingEnabled, TripgicFlightCheckout, TripgicOrders, type FlightPax, type Contact } from './TripgicCheckout.web';
 import { Price, CurrencySelect, useCurrency, sumPrices } from '../services/currency.web';
 import PendingFlightPayments from './PendingFlightPayments.web';
+import AirportInput from '../components/AirportInput.web';
+import FareDetails, { type FareInfo } from '../components/FareDetails.web';
+import CancelBooking from '../components/CancelBooking.web';
+import type { ChosenExtra } from '../components/FlightExtras.web';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, CardNumberElement, CardExpiryElement, CardCvcElement, useStripe, useElements } from '@stripe/react-stripe-js';
+
+// Loaded only when a traveller reaches checkout: Duffel's picker is large.
+const FlightExtras = React.lazy(() => import('../components/FlightExtras.web'));
 
 // ─── Design tokens ─────────────────────────────────────────────────────────
 // Matches TripsScreen.web.tsx / CommunityScreen.web.tsx / AppShell.web.tsx.
@@ -52,14 +59,12 @@ interface FlightOfferPassenger {
 // that can only fail). Flip to false once DUFFEL_API_KEY is a live key.
 const DUFFEL_IS_TEST_MODE = true;
 
-interface FlightOffer {
+interface FlightOffer extends FareInfo {
   id: string;
   airline: string;
   airlineLogoUrl: string | null;
   slices: FlightSlice[];
   passengers: FlightOfferPassenger[];
-  baseAmount: number;
-  taxAmount: number;
   totalAmount: number;
   currency: string;
   expiresAt: string;
@@ -224,6 +229,7 @@ function CheckoutModal({
     }))
   );
   const [paymentIntent, setPaymentIntent] = useState<{ id: string; clientToken: string; amount: string; currency: string } | null>(null);
+  const [extras, setExtras] = useState<{ services: ChosenExtra[]; total: number }>({ services: [], total: 0 });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   // Set when the card has been charged but the booking is not finished. The server keeps the
@@ -256,7 +262,7 @@ function CheckoutModal({
     try {
       // The passengers go with this call so the server checks them (and that they match the
       // fare) BEFORE the card step, while a mistake costs nothing.
-      const res = await api.post('/flights/payment-intents', { offerId: offer.id, passengers: passengerPayload() });
+      const res = await api.post('/flights/payment-intents', { offerId: offer.id, passengers: passengerPayload(), services: extras.services });
       setPaymentIntent(res.data);
       setStep('payment');
     } catch (err: any) {
@@ -339,6 +345,8 @@ function CheckoutModal({
 
         {error && <div style={s.error}>{error}</div>}
 
+        {(step === 'passengers' || step === 'payment') && <FareDetails offer={offer} />}
+
         {step === 'passengers' && (
           <>
             {passengers.map((p, idx) => (
@@ -367,8 +375,20 @@ function CheckoutModal({
                 <input style={s.input} placeholder="Phone, e.g. +61412345678" value={p.phoneNumber} onChange={(e) => updatePassenger(idx, 'phoneNumber', e.target.value)} />
               </div>
             ))}
+            {passengersValid ? (
+              <React.Suspense fallback={null}>
+                <FlightExtras
+                  offerId={offer.id}
+                  passengers={passengers.map((p) => ({ id: p.id, given_name: p.givenName, family_name: p.familyName, born_on: p.bornOn }))}
+                  onChange={(services, total) => setExtras({ services, total })}
+                />
+              </React.Suspense>
+            ) : (
+              <p style={s.muted}>Fill in every passenger to choose extra bags or seats.</p>
+            )}
+            {extras.total > 0 && <p style={s.muted}>Extra bags and seats: ${extras.total.toFixed(2)} {offer.currency}</p>}
             <button style={s.searchBtn} disabled={!passengersValid || submitting} onClick={handleContinueToPayment}>
-              {submitting ? 'Loading...' : `Continue to payment -- $${offer.totalAmount.toFixed(2)} ${offer.currency}`}
+              {submitting ? 'Loading...' : `Continue to payment -- $${(offer.totalAmount + extras.total).toFixed(2)} ${offer.currency}`}
             </button>
           </>
         )}
@@ -428,12 +448,6 @@ export default function FlightsScreen() {
   const [tripType, setTripType] = useState<'roundtrip' | 'oneway' | 'mix'>('roundtrip');
   const [origin, setOrigin] = useState('');
   const [destination, setDestination] = useState('');
-  // A browser restoring these fields' text on reload (session/form history)
-  // doesn't fire a React change event, so the boxes can look filled while
-  // `origin`/`destination` state is still '' -- handleSearch reads the DOM
-  // directly through these refs instead of trusting state alone.
-  const originInputRef = useRef<HTMLInputElement>(null);
-  const destinationInputRef = useRef<HTMLInputElement>(null);
   const [departureDate, setDepartureDate] = useState('');
   const [returnDate, setReturnDate] = useState('');
   const [adults, setAdults] = useState(1);
@@ -489,16 +503,8 @@ export default function FlightsScreen() {
   };
 
   const handleSearch = async () => {
-    // Read the boxes themselves, not just state: a browser restoring these
-    // fields' text on reload doesn't fire a React change event, so state can
-    // still be '' while the fields visibly show a valid-looking code.
-    const liveOrigin = (originInputRef.current?.value ?? origin).toUpperCase();
-    const liveDestination = (destinationInputRef.current?.value ?? destination).toUpperCase();
-    if (liveOrigin !== origin) setOrigin(liveOrigin);
-    if (liveDestination !== destination) setDestination(liveDestination);
-
-    if (liveOrigin.length !== 3 || liveDestination.length !== 3) {
-      setError('Enter valid 3-letter airport codes (e.g. SYD, LHR).');
+    if (!origin || !destination) {
+      setError('Choose where you are flying from and to.');
       return;
     }
     if (!departureDate) { setError('Pick a departure date.'); return; }
@@ -514,8 +520,8 @@ export default function FlightsScreen() {
         // Two one-way searches: the outbound, and the return as its own trip.
         const common = { adults, cabinClass };
         const [out, back] = await Promise.all([
-          api.post('/flights/search', { origin: liveOrigin, destination: liveDestination, departureDate, ...common }, { timeout: 30000 }),
-          api.post('/flights/search', { origin: liveDestination, destination: liveOrigin, departureDate: returnDate, ...common }, { timeout: 30000 }),
+          api.post('/flights/search', { origin: origin, destination: destination, departureDate, ...common }, { timeout: 30000 }),
+          api.post('/flights/search', { origin: destination, destination: origin, departureDate: returnDate, ...common }, { timeout: 30000 }),
         ]);
         setMixOut(out.data.offers || []);
         setMixBack(back.data.offers || []);
@@ -533,8 +539,8 @@ export default function FlightsScreen() {
       // was previously aborted client-side and shown as a generic
       // failure -- confirmed live in production logs.
       const res = await api.post('/flights/search', {
-        origin: liveOrigin,
-        destination: liveDestination,
+        origin: origin,
+        destination: destination,
         departureDate,
         returnDate: tripType === 'roundtrip' && returnDate ? returnDate : undefined,
         adults,
@@ -610,6 +616,8 @@ export default function FlightsScreen() {
         </div>
       ))}
 
+      <FareDetails offer={offer} />
+
       {choose ? (
         <button style={{ ...s.bookBtn, ...(choose.selected ? s.chosenBtn : {}) }} onClick={choose.onChoose}>
           {choose.selected ? '✓ Chosen' : 'Choose this flight'}
@@ -680,11 +688,11 @@ export default function FlightsScreen() {
         <div style={s.searchRow}>
           <div style={s.field}>
             <label style={s.label}>From</label>
-            <input ref={originInputRef} style={s.input} value={origin} onChange={(e) => setOrigin(e.target.value.toUpperCase())} placeholder="SYD" maxLength={3} />
+            <AirportInput inputStyle={s.input} value={origin} onChange={setOrigin} placeholder="City or airport, e.g. Sydney" ariaLabel="From" />
           </div>
           <div style={s.field}>
             <label style={s.label}>To</label>
-            <input ref={destinationInputRef} style={s.input} value={destination} onChange={(e) => setDestination(e.target.value.toUpperCase())} placeholder="DPS" maxLength={3} />
+            <AirportInput inputStyle={s.input} value={destination} onChange={setDestination} placeholder="City or airport, e.g. Bali" ariaLabel="To" />
           </div>
           <div style={s.field}>
             <label style={s.label}>Departure</label>
@@ -831,6 +839,7 @@ export default function FlightsScreen() {
                   {slice.originAirport} → {slice.destinationAirport} · {formatTime(slice.departingAt)} - {formatTime(slice.arrivingAt)}
                 </p>
               ))}
+              {order.status === 'confirmed' && <CancelBooking orderId={order.id} onCancelled={loadMyOrders} />}
             </div>
           ))}
         </div>

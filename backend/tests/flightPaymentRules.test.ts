@@ -1,7 +1,7 @@
 import { DuffelError } from '@duffel/api';
 import {
   MAX_ORDER_ATTEMPTS, normalizePhone, passengerInputSchema, validatePassengersForOffer, paymentCoversPrice,
-  OrderPlacementError, classifyOrderError, describeError, canRetryAfter, needsRefund, travellerMessage, type OrderFailureCode,
+  OrderPlacementError, classifyOrderError, describeError, canRetryAfter, needsRefund, travellerMessage, orderMayExist, type OrderFailureCode,
 } from '../src/services/flightPaymentRules';
 
 const duffelError = (status: number, code: string, message = 'x', type = 'invalid_request_error') =>
@@ -147,5 +147,19 @@ describe('what the traveller is told', () => {
 
   it('tells the traveller not to pay again when the booking exists', () => {
     expect(travellerMessage('unrecorded_order', 1)).toMatch(/do not pay again/i);
+  });
+});
+
+describe('a failed order request that may still have booked', () => {
+  it('counts 500, 502 and a lost connection', () => {
+    expect(orderMayExist(duffelError(500, 'internal_server_error'))).toBe(true);
+    expect(orderMayExist(duffelError(502, 'bad_gateway'))).toBe(true);
+    expect(orderMayExist(new Error('socket hang up'))).toBe(true);
+    // a gateway page instead of JSON leaves no status to go on
+    expect(orderMayExist(new DuffelError({ headers: new Headers() as any } as any))).toBe(true);
+  });
+
+  it('does not count answers that say nothing was booked', () => {
+    for (const status of [400, 422, 429, 503, 504]) expect(orderMayExist(duffelError(status, 'x'))).toBe(false);
   });
 });

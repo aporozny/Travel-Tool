@@ -118,6 +118,14 @@ export function classifyOrderError(err: unknown): OrderFailureCode {
 	return "temporary";
 }
 
+// Could the airline have booked even though the order request failed? Duffel says not to
+// retry after a 500 or 502, and a lost connection tells us nothing either way.
+export function orderMayExist(err: unknown): boolean {
+	if (!(err instanceof DuffelError)) return true;
+	const status = err.meta?.status;
+	return status === undefined || status === 500 || status === 502;
+}
+
 // The reason to keep on the payment record and put in the owner's alert. A DuffelError's own
 // message is empty; what matters is in its first error entry.
 export function describeError(err: unknown): string {
