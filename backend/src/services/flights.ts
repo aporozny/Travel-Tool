@@ -51,7 +51,32 @@ export interface FlightOfferPassengerView {
 	age: number | null;
 }
 
+export interface IncludedBags {
+	carryOn: number;
+	checked: number;
+}
+
+// null means the airline did not say, which is not the same as "not allowed".
+export type FareRule = { allowed: boolean; penaltyAmount: number | null; penaltyCurrency: string | null } | null;
+
+// The bags every passenger gets on every segment of a slice.
+export function includedBags(slice: any): IncludedBags | null {
+	const lists: { type: string; quantity: number }[][] = (slice.segments ?? []).flatMap((seg: any) => (seg.passengers ?? []).map((p: any) => p.baggages));
+	if (!lists.length || lists.some((l) => !l)) return null;
+	const least = (type: string) => Math.min(...lists.map((l) => l.filter((b) => b.type === type).reduce((n, b) => n + b.quantity, 0)));
+	return { carryOn: least("carry_on"), checked: least("checked") };
+}
+
+export function fareRule(c: { allowed: boolean; penalty_amount: string | null; penalty_currency: string | null } | null | undefined): FareRule {
+	if (!c) return null;
+	return { allowed: c.allowed, penaltyAmount: c.penalty_amount == null ? null : parseFloat(c.penalty_amount), penaltyCurrency: c.penalty_currency };
+}
+
 export interface FlightOfferView {
+	// Duffel only: the other suppliers do not send these.
+	bags?: (IncludedBags | null)[]; // one per slice
+	refund?: FareRule;
+	change?: FareRule;
 	id: string;
 	airline: string;
 	airlineLogoUrl: string | null;
@@ -189,6 +214,9 @@ function toOfferView(offer: Omit<Offer, "available_services">, markedUpTotal: nu
 		currency: offer.total_currency,
 		expiresAt: offer.expires_at,
 		provider: "duffel",
+		bags: (offer.slices ?? []).map(includedBags),
+		refund: fareRule(offer.conditions?.refund_before_departure),
+		change: fareRule(offer.conditions?.change_before_departure),
 	};
 }
 

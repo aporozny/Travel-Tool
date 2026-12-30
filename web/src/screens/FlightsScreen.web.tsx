@@ -4,6 +4,7 @@ import { useTripgicBookingEnabled, TripgicFlightCheckout, TripgicOrders, type Fl
 import { Price, CurrencySelect, useCurrency, sumPrices } from '../services/currency.web';
 import PendingFlightPayments from './PendingFlightPayments.web';
 import AirportInput from '../components/AirportInput.web';
+import FareDetails, { type FareInfo } from '../components/FareDetails.web';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, CardNumberElement, CardExpiryElement, CardCvcElement, useStripe, useElements } from '@stripe/react-stripe-js';
 
@@ -53,7 +54,7 @@ interface FlightOfferPassenger {
 // that can only fail). Flip to false once DUFFEL_API_KEY is a live key.
 const DUFFEL_IS_TEST_MODE = true;
 
-interface FlightOffer {
+interface FlightOffer extends FareInfo {
   id: string;
   airline: string;
   airlineLogoUrl: string | null;
@@ -340,6 +341,8 @@ function CheckoutModal({
 
         {error && <div style={s.error}>{error}</div>}
 
+        {(step === 'passengers' || step === 'payment') && <FareDetails offer={offer} />}
+
         {step === 'passengers' && (
           <>
             {passengers.map((p, idx) => (
@@ -596,6 +599,8 @@ export default function FlightsScreen() {
           </div>
         </div>
       ))}
+
+      <FareDetails offer={offer} />
 
       {choose ? (
         <button style={{ ...s.bookBtn, ...(choose.selected ? s.chosenBtn : {}) }} onClick={choose.onChoose}>
