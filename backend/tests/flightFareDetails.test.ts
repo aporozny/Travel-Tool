@@ -1,4 +1,4 @@
-import { includedBags, fareRule } from '../src/services/flights';
+import { includedBags, fareRule, toTravellerOffer } from '../src/services/flights';
 
 const segment = (...baggages: { type: string; quantity: number }[]) => ({ passengers: [{ baggages }] });
 
@@ -23,4 +23,9 @@ describe('refund and change rules', () => {
   it('reads the fee', () => {
     expect(fareRule({ allowed: true, penalty_amount: '75.00', penalty_currency: 'USD' })).toEqual({ allowed: true, penaltyAmount: 75, penaltyCurrency: 'USD' });
   });
+});
+
+it('does not send the supplier fare or tax to the browser', () => {
+  const sent = toTravellerOffer({ id: 'off', baseAmount: 100, taxAmount: 20, totalAmount: 129.6 } as any);
+  expect(sent).toEqual({ id: 'off', totalAmount: 129.6 });
 });

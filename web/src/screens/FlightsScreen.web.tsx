@@ -65,8 +65,6 @@ interface FlightOffer extends FareInfo {
   airlineLogoUrl: string | null;
   slices: FlightSlice[];
   passengers: FlightOfferPassenger[];
-  baseAmount: number;
-  taxAmount: number;
   totalAmount: number;
   currency: string;
   expiresAt: string;

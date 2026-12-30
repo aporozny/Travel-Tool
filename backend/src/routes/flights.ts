@@ -2,9 +2,9 @@ import { Router, Request, Response, NextFunction } from "express";
 import { z } from "zod";
 import { DuffelError } from "@duffel/api";
 import { authenticate, AuthenticatedRequest } from "../middleware/authenticate";
-import { searchFlights, listFlightOrders, routeOfOffer, getActiveMarkupRule, computeMarkup, type FlightOfferView } from "../services/flights";
+import { searchFlights, listFlightOrders, routeOfOffer, getActiveMarkupRule, computeMarkup, toTravellerOffer, type FlightOfferView } from "../services/flights";
 import { quoteCancellation, confirmCancellation } from "../services/flightCancellation";
-import { loadExtras, extraMarkup, type ChosenExtra } from "../services/flightExtras";
+import { loadExtras, extraMarkup, withDriftPrices, type ChosenExtra } from "../services/flightExtras";
 import {
 	createCheckoutPaymentIntent, confirmCheckoutPaymentIntent, placeOrder, listOpenPayments, requestRefund, markRefunded,
 	PaymentError, OrderFailedAfterPayment,
@@ -99,7 +99,7 @@ flightsRouter.post("/search", authenticate, async (req: AuthenticatedRequest, re
 		const sortKey = (o: FlightOfferView) => convert(rates, o.totalAmount, o.currency, "EUR") ?? o.totalAmount;
 		offers.sort((a, b) => sortKey(a) - sortKey(b));
 
-		return res.json({ offers });
+		return res.json({ offers: offers.map(toTravellerOffer) });
 	} catch (err) {
 		if (err instanceof z.ZodError) return res.status(400).json({ message: "Validation error", errors: err.errors });
 		if (err instanceof Error && err.message.includes("not configured")) {
@@ -167,18 +167,13 @@ flightsRouter.post("/payment-intents", authenticate, requireAdminWhileDuffelTest
 	}
 });
 
-// What the seat and bag picker needs. The fare's totals are replaced with Drift's price,
-// so the browser never sees what Drift pays.
+// What the seat and bag picker needs, with every price already Drift's.
 flightsRouter.get("/offers/:offerId/extras", authenticate, requireAdminWhileDuffelTest, async (req: AuthenticatedRequest, res: Response) => {
 	try {
 		const { offer, seatMaps } = await loadExtras(req.params.offerId);
 		const rule = await getActiveMarkupRule(routeOfOffer(offer));
 		const total = computeMarkup(parseFloat(offer.total_amount), rule).totalAmount.toFixed(2);
-		return res.json({
-			offer: { ...offer, total_amount: total, base_amount: total, tax_amount: "0.00" },
-			seatMaps,
-			markup: extraMarkup(rule),
-		});
+		return res.json(withDriftPrices(offer, seatMaps, total, extraMarkup(rule)));
 	} catch (err) {
 		if (respondToDuffelError(err, res)) return;
 		console.error(err);

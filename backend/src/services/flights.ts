@@ -90,6 +90,15 @@ export interface FlightOfferView {
 	provider: "duffel" | "travelport" | "tripgic";
 }
 
+// What the browser gets: the price only. The supplier's fare and tax stay on the server
+// (the admin markup preview uses them), so the markup cannot be worked out from a search.
+export function toTravellerOffer(offer: FlightOfferView): Omit<FlightOfferView, "baseAmount" | "taxAmount"> {
+	const sent: Partial<FlightOfferView> = { ...offer };
+	delete sent.baseAmount;
+	delete sent.taxAmount;
+	return sent as FlightOfferView;
+}
+
 // "PT14H30M" -> 870. Duffel and Travelport both return ISO 8601 durations
 // (same standard), so this is shared rather than duplicated per provider.
 export function parseIsoDurationMinutes(iso: string | null): number | null {

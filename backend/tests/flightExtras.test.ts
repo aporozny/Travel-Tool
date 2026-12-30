@@ -1,4 +1,4 @@
-import { extraMarkup, extraChargePrice, extrasCatalogue, priceExtras } from '../src/services/flightExtras';
+import { extraMarkup, extraChargePrice, extrasCatalogue, priceExtras, withDriftPrices } from '../src/services/flightExtras';
 
 const markup = extraMarkup({ id: 'r', markup_type: 'percentage', markup_value: '0.08', min_fee: '5', max_fee: '150' });
 const offer = {
@@ -22,6 +22,13 @@ describe('extra bags and seats', () => {
 
   it('totals cost and charge', () => {
     expect(priceExtras([{ id: 'bag', quantity: 2 }, { id: 'seat', quantity: 1 }], catalogue, 'AUD', markup)).toEqual({ cost: 110, charged: 120 });
+  });
+
+  it("sends the browser only Drift's prices, and only what is sold", () => {
+    const seen = withDriftPrices(offer, seatMaps, '500.00', markup);
+    expect(seen.offer.available_services.map((s: any) => [s.id, s.total_amount])).toEqual([['bag', '54.00']]);
+    expect(seen.seatMaps[0].cabins[0].rows[0].sections[0].elements[0].available_services[0].total_amount).toBe('12.00');
+    expect(offer.available_services[0].total_amount).toBe('50.00');
   });
 
   it('refuses anything not on sale for the fare', () => {

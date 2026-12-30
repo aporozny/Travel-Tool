@@ -67,7 +67,7 @@ Full guide (how it works, fixing, deploying, rebuilding): `docs/DUFFEL-FLIGHTS.m
 - Is the 12% markup on SYD, MEL and BNE to DPS intended? It overrides the global 8%.
 - Check keeping the booking fee against Australian Consumer Law.
 - Decide fees and refunds for booking changes (not built).
-- Add Duffel's legal notices and traveller device headers; hide Duffel's cost prices in the extras response.
+- Add Duffel's legal notices and traveller device headers.
 - Run live test checkout E-061 to E-065.
 
 ## TripGic (flights, hotels and other products)

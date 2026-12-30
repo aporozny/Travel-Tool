@@ -67,7 +67,7 @@ Endpoints added by this branch:
 
 Payment states: `created`, `paid`, `ordering`, `ordered`, `order_failed`, `refund_requested`, `refunded`.
 
-**Price of extras:** Duffel's price plus the markup percentage, and never less than 2.00 more per paid item (Duffel charges Drift 2.00 each). Free items stay free. A fixed-amount markup rule adds only the 2.00. The same sum is in `flightExtras.ts` and `FlightExtras.web.tsx`; change both together.
+**Price of extras:** Duffel's price plus the markup percentage, and never less than 2.00 more per paid item (Duffel charges Drift 2.00 each). Free items stay free. A fixed-amount markup rule adds only the 2.00. The sum is only in `flightExtras.ts`: the server sends the picker prices that already include it.
 
 **Cancellations:** the airline's refund returns to Drift's Duffel balance. Nothing is refunded to the traveller automatically: the owner gets an alert and sends it. Drift keeps its booking fee. **Open: check this against Australian Consumer Law.** Fares that refund as airline credit or voucher cannot be cancelled by the traveller.
 
@@ -120,7 +120,6 @@ To see Flights on a local web copy, make these two edits and **never commit them
 
 ## 8. Known gaps
 
-- The extras endpoint shows the fare total with markup, but each bag and seat still carries Duffel's own price in the response. A traveller could read Drift's cost in the browser tools. Fix before opening booking to travellers.
 - No record of whether a cancellation refund has been sent.
 - Cancel-for-any-reason is available from Duffel and deliberately not sold.
 - Not built: pay later, frequent flyer numbers, airline credits, private fares, split tickets, car rental.
