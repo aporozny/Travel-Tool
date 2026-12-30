@@ -5,8 +5,12 @@ import { Price, CurrencySelect, useCurrency, sumPrices } from '../services/curre
 import PendingFlightPayments from './PendingFlightPayments.web';
 import AirportInput from '../components/AirportInput.web';
 import FareDetails, { type FareInfo } from '../components/FareDetails.web';
+import type { ChosenExtra } from '../components/FlightExtras.web';
 import { loadStripe } from '@stripe/stripe-js';
 import { Elements, CardNumberElement, CardExpiryElement, CardCvcElement, useStripe, useElements } from '@stripe/react-stripe-js';
+
+// Loaded only when a traveller reaches checkout: Duffel's picker is large.
+const FlightExtras = React.lazy(() => import('../components/FlightExtras.web'));
 
 // ─── Design tokens ─────────────────────────────────────────────────────────
 // Matches TripsScreen.web.tsx / CommunityScreen.web.tsx / AppShell.web.tsx.
@@ -226,6 +230,7 @@ function CheckoutModal({
     }))
   );
   const [paymentIntent, setPaymentIntent] = useState<{ id: string; clientToken: string; amount: string; currency: string } | null>(null);
+  const [extras, setExtras] = useState<{ services: ChosenExtra[]; total: number }>({ services: [], total: 0 });
   const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
   // Set when the card has been charged but the booking is not finished. The server keeps the
@@ -258,7 +263,7 @@ function CheckoutModal({
     try {
       // The passengers go with this call so the server checks them (and that they match the
       // fare) BEFORE the card step, while a mistake costs nothing.
-      const res = await api.post('/flights/payment-intents', { offerId: offer.id, passengers: passengerPayload() });
+      const res = await api.post('/flights/payment-intents', { offerId: offer.id, passengers: passengerPayload(), services: extras.services });
       setPaymentIntent(res.data);
       setStep('payment');
     } catch (err: any) {
@@ -371,8 +376,20 @@ function CheckoutModal({
                 <input style={s.input} placeholder="Phone, e.g. +61412345678" value={p.phoneNumber} onChange={(e) => updatePassenger(idx, 'phoneNumber', e.target.value)} />
               </div>
             ))}
+            {passengersValid ? (
+              <React.Suspense fallback={null}>
+                <FlightExtras
+                  offerId={offer.id}
+                  passengers={passengers.map((p) => ({ id: p.id, given_name: p.givenName, family_name: p.familyName, born_on: p.bornOn }))}
+                  onChange={(services, total) => setExtras({ services, total })}
+                />
+              </React.Suspense>
+            ) : (
+              <p style={s.muted}>Fill in every passenger to choose extra bags or seats.</p>
+            )}
+            {extras.total > 0 && <p style={s.muted}>Extra bags and seats: ${extras.total.toFixed(2)} {offer.currency}</p>}
             <button style={s.searchBtn} disabled={!passengersValid || submitting} onClick={handleContinueToPayment}>
-              {submitting ? 'Loading...' : `Continue to payment -- $${offer.totalAmount.toFixed(2)} ${offer.currency}`}
+              {submitting ? 'Loading...' : `Continue to payment -- $${(offer.totalAmount + extras.total).toFixed(2)} ${offer.currency}`}
             </button>
           </>
         )}
